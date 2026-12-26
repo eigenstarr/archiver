@@ -3,7 +3,9 @@
 More runs: python3 tests/test_random.py 500, or from one number to another: python3 tests/test_random.py 500 1000"""
 import argparse
 import contextlib
+import gzip
 import io
+import json
 import pathlib
 import random
 import re
@@ -301,6 +303,21 @@ class RandomForms(Case):
                         line.insert(i, "Jo")  # right after such a word a number may stay, except an SSN
             text = "\n".join(T.tidy(gap.join(x)).strip(" #*-") for x in lines)  # as `head` gives them
             self.assertNotRegex(T.blank(text), "[5-9]", text)
+
+    def test_nor_when_only_the_name_or_a_later_line_tells(self):
+        r = random.Random(3)
+        for i in range(400):
+            bank = r.random() < 0.5
+            tells = r.choice(["bank account", "Citibank account", "Checking acct"] if bank else ["Jo SSN", "W-2 2024", "EIN of Jo", "1040-SR", "tax_id"])
+            lines = ["".join(r.choice("56789") if c == "#" else c for c in r.choice(self.ACCOUNTS if bank else self.FORMS)) for _ in range(r.randint(1, 3))]
+            lines += r.sample(["Jo Birch", "Elm Street", "Springfield 10012-1234", "Call 212-333-0144", "2024-12-31", "$1,200.00"], r.randint(0, 3))
+            r.shuffle(lines)
+            late = r.random() < 0.5
+            self.put(f"{i} notes.txt" if late else f"{i % 5} {tells} {'abcd'[i // 5 % 4] * (i // 20 + 1)}.txt", "\n".join(lines + ["Elm Street"] * 12 * late + [tells] * late))
+        self.run_tool("init")
+        for p, e in json.loads(gzip.decompress((self.root / ".archiver/state.json.gz").read_bytes()))["files"].items():
+            self.assertNotRegex("\n".join([*e["head"], e["shown"]]), "[5-9]", p)
+        self.assertNotRegex(re.sub(r"\]\(.*", "", self.index()), "[5-9]")
 
     def test_the_numbers_of_other_things_stay(self):
         r = random.Random(2)
