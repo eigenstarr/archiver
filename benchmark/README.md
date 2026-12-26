@@ -32,6 +32,16 @@ python3 run.py --out /tmp/results.jsonl \
 
 On Linux, as root, set `PRIVATE_TMP=1` for all of these commands. Agents leave notes and scripts in `/tmp`, where a later session could find them, and the answers are in this repository. With the setting, every session gets an empty `/tmp` of its own and can't see the repository. Keep the folder versions, the questions and the key in `/tmp`, so that no agent can come across them.
 
+Make the tables and the pictures. `add` keeps the runs together with which folder and model they are from:
+
+```bash
+python3 report.py add /tmp/kept --folder company --model larger /tmp/results.jsonl --build /tmp/versions/build.json
+python3 report.py /tmp/kept
+python3 ../docs/images/make_charts.py /tmp/kept --out /tmp/pictures
+```
+
+Our own runs are in `results/two-folders`, so `python3 report.py results/two-folders` prints the tables we publish, without asking any agent.
+
 The filing skills have their own tests, in [`evals/`](../evals). This runs them with and without the skills, and checks what is on disk afterwards:
 
 ```bash
@@ -43,6 +53,7 @@ python3 skill_evals.py /tmp/skill-tests/iteration-1 --reps 3
 | `corpus.py`, `generate.py` | Build the invented folder, its questions and its key |
 | `household/` | Builds a second invented folder, a family's papers: `python3 household/corpus.py /tmp/household` |
 | `rival_xerj.py` | The same questions with xerj instead of Archiver |
+| `report.py` | Turns runs into the tables of the results page, with a range that says how sure they are |
 | `unseen/` | Ten questions written afterwards by a separate agent. Don't tune against these |
 | `results/` | Every run behind [the results](../docs/RESULTS.md) |
 | `first-look/` | The earlier, easier test. The folders it used are in `prepared.tar.gz` |

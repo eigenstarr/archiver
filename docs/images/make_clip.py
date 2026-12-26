@@ -21,18 +21,19 @@ import subprocess
 import sys
 import tempfile
 
-SIZE = (1200, 860)
+SIZE = (1200, 1080)
 CORNER = "#ff00ff"  # stands for "nothing here" until see_through() makes it so
 DOCUMENT = re.compile(r"\.(pdf|docx?|xlsx?|pptx?|txt|md|eml|msg|csv|rtf|jpe?g|png|heic|tiff?|html?|odt|ods|json|log|ics|vcf)$", re.I)
 SEARCH = {"grep", "egrep", "fgrep", "zgrep", "rg", "ag"}
+PROGRAM = re.compile(r"<<|python3?\s+(-\w+\s+)*-\w*c\b")
 LIST = {"ls", "find", "tree", "du", "stat", "file", "wc"}
-OPEN = {"cat", "head", "tail", "less", "more", "nl", "sed", "awk", "strings", "pdftotext", "docx2txt", "antiword", "catdoc", "pandoc", "tesseract", "unzip", "textutil"}
+OPEN = {"cat", "head", "tail", "less", "more", "nl", "sed", "awk", "strings", "pdftotext", "pdftoppm", "pdfimages", "docx2txt", "antiword", "catdoc", "pandoc", "tesseract", "unzip", "textutil"}
 
 
 # Which question, and which of its runs
 
 def tokens(row, idle):
-    return row["context"] + row["output"] - idle
+    return row["context"] + row["output"] - row.get("idle", idle)  # rows kept by benchmark/report.py carry their own
 
 
 def middle(rows, idle, high):
@@ -111,10 +112,11 @@ def files(words):
 
 def shell(command):
     opened, searched, listed, asked, loop = [], [], [], [], []
-    if "<<" in command or re.search(r"python3?\s+-c", command):  # a small program: the documents it names
-        opened = files(re.findall(r"""["']([^"'\n]+)["']""", command))
-    else:
-        for words in parts(command):
+    program = PROGRAM.search(command)
+    if program:  # a small program: the documents it names
+        opened = files(w for w in re.findall(r"""(?<=["'])[^"'\n]+(?=["'])""", command) if re.search(r"[^/\\*]\.\w+$", w) and "%" not in w)
+    if not opened:
+        for words in parts(command[:program.start()] if program else command):
             while words and (words[0] in ("do", "then", "else", "time", "sudo", "xargs", "if", "while", "!") or re.match(r"\w+=", words[0]) or (words[0].startswith("-") and len(words) > 1)):
                 words = words[1:]
             if not words:
@@ -135,19 +137,22 @@ def shell(command):
                 continue
             if tool == "find":
                 inner = next((n for n, w in enumerate(words) if base(w) in SEARCH | OPEN), None)
-                names = [words[n + 1] for n, w in enumerate(words[:-1]) if w in ("-name", "-iname", "-path", "-ipath")]
+                names = [words[n + 1] for n, w in enumerate(words[:-1]) if w in ("-name", "-iname", "-path", "-ipath") and words[n - 1] not in ("-not", "!")]
                 if inner is None:
                     listed += names or ["the folder"]
                     continue
                 words, tool, loop = words[inner:], base(words[inner]), [base(n) for n in names]
             if tool in SEARCH:
+                if any(re.fullmatch(r"-\w*v\w*|--invert-match", w) for w in words):
+                    continue  # leaves lines out, and looks for nothing
                 pattern = next((words[n + 1] for n, w in enumerate(words[:-1]) if w in ("-e", "--regexp")), None)
                 searched += [pattern] if pattern else arguments(words[1:], ("-A", "-B", "-C", "-m", "-f", "-g"))[:1]
             elif tool in LIST:
                 listed += files(words[1:]) or ["the folder"]
             elif tool in OPEN:
-                found = files(words[1:])
-                if tool == "pdftotext":
+                skip = tool in ("sed", "awk") and not {"-e", "-f"} & set(words)  # then the first word is what to do, not a file
+                found = files(arguments(words[1:], ("-e", "-f"))[skip:] if tool in ("sed", "awk") else words[1:])
+                if tool.startswith("pdf"):
                     found = found[:1]  # the second name is where the text goes
                 elif tool == "cat" and not found:
                     found = [base(w) for w in arguments(words[1:]) if "$" not in w and not w.startswith("/tmp/")]
@@ -157,10 +162,16 @@ def shell(command):
         return ("asked the map, opened", unique(named), True) if named else ("asked the map for", asked, True)
     if named:
         return "opened", unique(named), all(n == "index.md" for n in named)
-    for verb, what in (("searched for", searched), ("opened", opened), ("listed", listed)):
+    for verb, what in (("searched for", list(map(plain, searched))), ("opened", opened), ("listed", listed)):
         if what:
             return verb, unique(what), all(n == "index.md" for n in what)
-    return "ran", [re.sub(r"\s+", " ", re.sub(r"/\S*/", "", command)).strip()], False
+    said = re.sub(r"\s+", " ", re.sub(r"/\S*/", "", command)).strip()
+    return "ran", ["a small program" if program else said if len(said) <= 40 else "a longer command"], False
+
+
+def plain(what):
+    """A search without the signs that only the program needs."""
+    return re.sub(r"^\(\?i\)", "", what).replace("\\|", "|")
 
 
 def label(step):
@@ -171,7 +182,7 @@ def label(step):
     if tool == "Read":
         return "opened", [base(what)], base(what) == "index.md"
     if tool == "Grep":
-        return "searched for", [what], False
+        return "searched for", [plain(what)], False
     if tool == "Glob":
         return "listed", [what], False
     if tool == "Skill":
@@ -185,8 +196,8 @@ def side(row, title, idle):
     sheets = []
     for s in row.get("steps") or []:
         verb, what, used = label(s)
-        # run.py keeps 300 characters of a command, so a longer one may have named more files
-        rest = "and more" if verb.endswith("opened") and len(s.partition(": ")[2]) >= 300 else f"and {len(what) - 1} more" if len(what) > 1 else ""
+        # Older results hold the first 300 characters of a command, and a longer one may have named more files
+        rest = "and more" if verb.endswith("opened") and len(s.partition(": ")[2]) == 300 else f"and {len(what) - 1} more" if len(what) > 1 else ""
         sheets.append(dict(verb=verb, what=what[0], rest=rest, map=used))
     # Older results kept how many steps there were, but not what they did. Then the sheets are only numbered.
     sheets = sheets or [dict(verb=f"step {n + 1}", what="", rest="", map=False) for n in range(sum(row["tools"].values()))]
@@ -195,14 +206,14 @@ def side(row, title, idle):
 
 def notes(rows, pair, before, after, idle, run):
     seconds = [r.get("seconds") for r in pair]
-    speed = f"sped up {max(1, round(max(seconds) / run))} times" if all(seconds) else "shown step by step, not at real speed"
+    speed = f"sped up {max(1, round(max(seconds) / run))} times" if all(seconds) else "not at real speed"
     old, new = ([r for r in rows if r["version"] == v] for v in (before, after))
     right = [f"{sum(r['right'] for r in g)} of {len(g)}" for g in (old, new)]
     mean = [f"{st.mean(tokens(r, idle) for r in g):,.0f}" for g in (old, new)]
     n = len({r["id"] for r in old + new})
-    return [f"Two recorded runs, {speed}. A pile's height is the tokens read.",
-            f"Average over all {n} questions: {mean[0]} tokens messy, {mean[1]} mapped. "
-            + (f"Right: {right[0]} in both." if right[0] == right[1] else f"Right: {right[0]} messy, {right[1]} mapped.")]
+    return [f"Two recorded runs, {speed}. Taller pile, more tokens.",
+            f"Average of {n} questions: {mean[0]} tokens messy, {mean[1]} mapped.",
+            f"Right answers: {right[0]} in both." if right[0] == right[1] else f"Right answers: {right[0]} messy, {right[1]} mapped."]
 
 
 def fonts(folder):
@@ -221,28 +232,31 @@ def fonts(folder):
 PAGE = r"""<!DOCTYPE html><meta charset="utf-8"><style>
 /*FONTS*/
 * { box-sizing: border-box; margin: 0 }
-main { display: block; width: 1200px; height: 860px; padding: 40px 56px 0; border-radius: 20px; overflow: hidden; background: #235a4b; color: #fff;
+main { display: block; width: 1200px; height: 1080px; padding: 36px 44px 0; border-radius: 20px; overflow: hidden; background: #235a4b; color: #fff;
   font-family: "Libre Franklin", "Franklin Gothic Medium", Inter, Arial, sans-serif; position: relative }
 #corners { position: absolute; inset: 0; shape-rendering: crispEdges }
 #question { height: 100px; display: flex; align-items: center; font-weight: 700; line-height: 1.18; letter-spacing: -.01em; text-wrap: balance }
-.side { position: absolute; top: 160px; width: 516px }
-.side:nth-of-type(2) { left: 56px } .side:nth-of-type(3) { left: 628px }
-h2 { font-size: 32px; font-weight: 600; color: #dbe9e2; height: 44px }
-.pile { height: 356px; position: relative; clip-path: inset(-30px 0 0); border-bottom: 4px solid #143b30 }
-.sheet { position: absolute; display: flex; align-items: center; gap: .5em; padding: 0 18px; white-space: nowrap; color: #17382e; border-top: 2px solid #235a4b; border-radius: 6px 6px 0 0 }
+.side { position: absolute; top: 158px; width: 540px }
+.side:nth-of-type(2) { left: 44px } .side:nth-of-type(3) { left: 616px }
+h2 { font-size: 38px; font-weight: 600; color: #dbe9e2; height: 54px }
+.pile { height: 484px; position: relative; clip-path: inset(-30px 0 0); border-bottom: 4px solid #143b30 }
+.sheet { position: absolute; display: flex; align-items: center; gap: 0 .4em; padding: 0 16px; white-space: nowrap; line-height: 1.15; color: #17382e; border-top: 2px solid #235a4b; border-radius: 6px 6px 0 0 }
 .sheet.map { background: #fff !important; border-bottom: 3px solid #d9534f }
 .what { font-family: "Courier Prime", "Courier New", monospace; font-weight: 700; overflow: hidden; text-overflow: ellipsis; padding-top: .15em }
 .sheet span { flex-shrink: 0 } .sheet .what { flex-shrink: 1 }
+.sheet.tall { flex-wrap: wrap; align-content: center } .sheet.tall span:first-child { flex-basis: 100% }
 .count { height: 88px; display: flex; align-items: baseline; padding-top: 8px; white-space: nowrap }
 .count b { font-size: 74px; line-height: 76px; font-weight: 700; letter-spacing: -.03em; font-variant-numeric: tabular-nums }
-.count i { font-style: normal; font-size: 30px; margin-left: 12px } .count u { text-decoration: none; font-size: 30px; margin-left: auto; color: #dbe9e2 }
+.count i { font-style: normal; font-size: 34px; margin-left: 12px } .count u { text-decoration: none; font-size: 34px; margin-left: auto; color: #dbe9e2 }
 .answer { margin-top: 10px; height: 64px; border-radius: 8px; background: #fff; color: #17242a; display: flex; align-items: center; gap: 14px; padding: 0 18px; font: 700 32px "Courier Prime", "Courier New", monospace }
 .answer svg { flex: none } .answer span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-top: 5px }
-#notes { position: absolute; left: 56px; right: 56px; bottom: 28px; font-size: 24px; line-height: 34px; color: #dbe9e2; white-space: nowrap }
+#notes { position: absolute; left: 44px; right: 44px; bottom: 26px; font-size: 36px; line-height: 46px; color: #dbe9e2; white-space: nowrap }
 </style><main><div id="question"><span></span></div><div class="side"></div><div class="side"></div><div id="notes"></div></main>
-<svg id="corners" width="1200" height="860" fill="/*CORNER*/"><path fill-rule="evenodd" d="M0 0H1200V860H0ZM20 0H1180A20 20 0 0 1 1200 20V840A20 20 0 0 1 1180 860H20A20 20 0 0 1 0 840V20A20 20 0 0 1 20 0Z"/></svg>
+<svg id="corners" width="1200" height="1080" fill="/*CORNER*/"><path fill-rule="evenodd" d="M0 0H1200V1080H0ZM20 0H1180A20 20 0 0 1 1200 20V1060A20 20 0 0 1 1180 1080H20A20 20 0 0 1 0 1060V20A20 20 0 0 1 20 0Z"/></svg>
 <script>
-const D = /*DATA*/, PILE = 352, GREENS = ["#80a896", "#98b9a9", "#afcabc", "#c8dbd0"], SHIFT = [4, 22, 0, 14, 8, 26, 2, 18];
+const D = /*DATA*/, PILE = 480, GREENS = ["#80a896", "#98b9a9", "#afcabc", "#c8dbd0"], SHIFT = [4, 22, 0, 14, 8, 26, 2, 18];
+// The text has to be readable where the picture is 380 pixels wide, less than a third of its size.
+const SMALL = 30, LARGE = 34, LEAST = 38;
 const make = (parent, tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; parent.append(e); return e };
 const ease = x => 1 - (1 - Math.min(1, Math.max(0, x))) ** 3;
 const most = Math.max(...D.sides.map(s => s.tokens));
@@ -254,15 +268,15 @@ const shrink = (e, from, to, fits) => { for (let s = from; s >= to; s--) { e.sty
 const sides = D.sides.map((s, n) => {
   const el = document.querySelectorAll(".side")[n], one = PILE * s.tokens / most / s.sheets.length;
   // Many steps make sheets too thin to read. Then neighbours share a sheet, which says how many more it holds.
-  const share = Math.ceil(21 / one), groups = [];
+  const share = Math.ceil(LEAST / one), groups = [];
   for (let i = 0; i < s.sheets.length; i += share) groups.push({ ...s.sheets[i], steps: Math.min(share, s.sheets.length - i), first: i });
   make(el, "h2", "", s.title);
   const pile = make(el, "div", "pile");
   const sheets = groups.map((d, i) => {
     const e = make(pile, "div", "sheet" + (d.map ? " map" : "")), left = n ? 0 : SHIFT[i % 8], others = d.steps - 1;
-    e.style.cssText = `left:${left}px;width:${n ? 516 : 490}px;height:${one * d.steps}px;bottom:${one * d.first}px;background:${GREENS[(i * 3 + n) % 4]};`;
+    e.style.cssText = `left:${left}px;width:${n ? 540 : 514}px;height:${one * d.steps}px;bottom:${one * d.first}px;background:${GREENS[(i * 3 + n) % 4]};`;
     make(e, "span", "", d.verb), e.what = make(e, "span", "what", d.what), make(e, "span", "", d.rest);
-    if (others) make(e, "span", "", `then ${others} more step${others > 1 ? "s" : ""}`);
+    if (others) make(e, "span", "", `+${others} step${others > 1 ? "s" : ""}`);
     return e;
   });
   const count = make(el, "div", "count"), b = make(count, "b", "", s.tokens.toLocaleString("en-US")), i = make(count, "i", "", "tokens"), u = make(count, "u");
@@ -293,8 +307,16 @@ window.draw = t => {
 };
 window.ready = document.fonts.ready.then(() => Promise.all([400, 600, 700].map(w => document.fonts.load(w + ' 20px "Libre Franklin"')).concat(document.fonts.load('700 20px "Courier Prime"')))).then(() => {
   shrink(words, 48, 30, () => words.offsetHeight <= 100);
-  for (const s of sides) for (const [k, e] of s.sheets.entries()) shrink(e, Math.max(16, Math.min(25, Math.floor(s.one * s.groups[k].steps * .76))), 16, () => e.what.scrollWidth <= e.what.clientWidth);
-  document.querySelectorAll("#notes div").forEach(e => { e.style.width = "max-content"; shrink(e, 24, 18, () => e.offsetWidth <= 1088) });
+  for (const s of sides) for (const [k, e] of s.sheets.entries()) {
+    const fits = () => e.what.scrollWidth <= e.what.clientWidth;
+    shrink(e, LARGE, SMALL, fits);
+    if (fits() || s.one * s.groups[k].steps < 2.5 * LARGE) continue;
+    e.classList.add("tall");  // room for two lines: what it did, and under it to what
+    const others = [...e.children].slice(2).reduce((sum, x) => sum + (x.offsetWidth ? x.offsetWidth + 16 : 0), 0);
+    e.what.style.maxWidth = `calc(100% - ${others}px)`;
+    shrink(e, LARGE, SMALL, fits);
+  }
+  document.querySelectorAll("#notes div").forEach(e => { e.style.width = "max-content"; shrink(e, 36, 32, () => e.offsetWidth <= 1112) });
 });
 </script>"""
 
