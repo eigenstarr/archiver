@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+- US social security, taxpayer, employer, routing and bank account numbers are blanked out in the indexes and in the script's records, where a word near them says what they are. Lines that earlier versions made are corrected at the next update. Searching for such a number still finds the file.
+
 ## 0.2.0 - 2026-12-26
 
 Comparing Archiver with other tools showed what 0.1.0 got wrong. This version fixes it. A folder you mapped with 0.1.0 is brought up to date the next time Claude Code starts in it, or when you run `folders update`. Every description stays.

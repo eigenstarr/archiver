@@ -228,6 +228,149 @@ class PrivateThings(Case):
         self.assertIn("* [Pay IBAN …](h.md) - From …\n", self.index())
         self.assertNotRegex(self.index() + self.words(), self.NUMBERS)
 
+    TAXES = {
+        "Form W-9 SSN: 987-65-4321 Jo Birch": "Form W-9 SSN: … Jo Birch",
+        "Form 1040\nJo Birch 987 65 4321": "Form 1040; Jo Birch …",
+        "ITIN 987 – 65 – 4321, 1099-NEC": "ITIN …, 1099-NEC",
+        "Form W-2 Employee social security number 123-45-6789 Employer ID 12-3456789\nDirect deposit routing 021000021 account 000123456789":
+            "Form W-2 Employee social security number … Employer ID …; Direct deposit routing … account …",
+        "Employee's social security number\n123456789": "Employee's social security number; …",
+        "Recipient’s TIN: 123456789 Jo": "Recipient’s TIN: … Jo",
+        "Taxpayer identification number (TIN)\n\n  123456789": "Taxpayer identification number (TIN); …",
+        "Taxpayer with an invoice, SSN 123456789": "Taxpayer with an invoice, SSN …",
+        "Employee's social security number OMB No. 1545-0008\n123456789": "Employee's social security number OMB No. 1545-0008; …",
+        "Form 1120S for Alder LLC, 12-3456789": "Form 1120S for Alder LLC, …",
+        "Schedule K-1 (Form 1065)\nPartner's identifying number\n123-45-6789": "Schedule K-1 (Form 1065); Partner's identifying number; …"}
+    BANKS = {
+        "RTN 021000021": "RTN …", "ABA no.: 021000021": "ABA no.: …", "Routing number\n021000021": "Routing number; …",
+        "First Bank\nAcct #: 0001-2345-6789": "First Bank; Acct #: …", "Savings\nAccount number\n000123": "Savings; Account number; …", "bank_account: 2012 34 5678": "bank_account: …",
+        "Checking account no. 1234 5678 9012 34567": "Checking account no. …", "Deposit to account number (checking): 000123456789": "Deposit to account number (checking): …"}
+    TABLES = {"Name,SSN;Jo Birch,123456789;Al Moss,987654321": "Name | SSN; Jo Birch | …; Al Moss | …", "SSN,123-45-6789": "SSN | …", "Tax ID,Jo;123456789,x": "Tax ID | Jo; … | x",
+              "Bank,Routing,Account;First,021000021,000123456789": "Bank | Routing | Account; First | … | …", "Invoice,Tax ID;555666777,123456789": "Invoice | Tax ID; 555666777 | …",
+              "Name,ein;Alder,12-3456789": "Name | ein; Alder | …"}
+    DIGITS = "987|5678|4321|123.?45|6789|3456|021000021|000123|0001"
+
+    def test_tax_and_bank_numbers_are_left_out(self):
+        texts = {**self.TAXES, **self.BANKS}
+        for i, text in enumerate(texts):
+            self.put(f"t{i:02}.txt", text)
+        self.run_tool("init")
+        for i, want in enumerate(texts.values()):
+            with self.subTest(want):
+                self.assertEqual("; ".join(self.state()["files"][f"t{i:02}.txt"]["head"]), want)
+        self.assertNotRegex(self.index() + self.words(), self.DIGITS)
+
+    def test_so_are_those_in_a_table(self):
+        for i, table in enumerate(self.TABLES):
+            self.put(f"t{i}.html", "<table>" + "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row.split(",")) + "</tr>" for row in table.split(";")) + "</table>")
+        self.put("a.csv", "SSN,123-45-6789")
+        self.run_tool("init")
+        for i, want in enumerate(self.TABLES.values()):
+            with self.subTest(want):
+                self.assertIn(f"* [{want}](t{i}.html)", self.index())
+        self.assertIn("* [SSN](a.csv)", self.index())
+        self.assertNotRegex(self.index() + self.words(), self.DIGITS)
+
+    def test_and_those_in_the_header_of_a_note(self):
+        self.put("a.md", "---\ntitle: SSN 987-65-4321 Jo Birch\n---\n"), self.put("b.md", "---\ntitle: Jo Birch 987-65-4321\ndescription: EIN of the firm is 12-3456789\n---\n# Form W-9\n")
+        self.put("c.md", "---\ntitle: Jo Birch 987-65-4321\n---\n# Form W-9\n")
+        self.run_tool("init")
+        self.assertIn("* [SSN … Jo Birch](a.md)\n* [Jo Birch …](b.md) - EIN of the firm is …\n* [Jo Birch …](c.md)\n", self.index())
+        self.assertNotRegex(self.index() + self.words(), self.DIGITS)
+
+    def test_numbers_that_look_like_them_stay(self):
+        fine = ["Invoice 123456789", "Order 12-3456789", "Call 212-555-0147", "Springfield 62704-1234", "Customer account 4471 invoice 88", "Form W-2 for Jo, SSN XXX-XX-6789", "1099-NEC 2025", "Part 123-45-6789",
+                "Form W-9 invoice 123456789", "Tax ID on request, order no. 123456789", "Ein Angebot 12-3456789", "Form 1099-NEC Call 212-555-0147, Springfield 62704-1234", "First Bank account 2025-01-15 statement", "Savings account 2024-2025", "Bank account 12 2025", "Bank account? Call 212-555-0147",
+                "Customer account 44710023", "Savings account 1250000.00", "The bank was built in 1987654"]
+        for i, text in enumerate(fine):
+            self.put(f"f{i:02}.txt", text)
+        self.run_tool("init")
+        for i, text in enumerate(fine):
+            with self.subTest(text):
+                self.assertIn(f"* [{text}](f{i:02}.txt)", self.index())
+
+    def test_a_file_is_still_found_by_such_a_number(self):
+        self.put("w9.txt", "Form W-9 SSN: 123-45-6789 Jo Birch"), self.run_tool("init")
+        self.assertIn("w9.txt", self.run_tool("find", "123-45-6789"))
+
+    def test_long_runs_of_digits_take_no_time(self):
+        t = tool()
+        for text in ("1234 5 " * 30_000, "SSN W-9 bank account " + "1" * 200_000, "SSN W-9 bank account " + "1 " * 100_000, "SSN account routing " * 10_000, "bank account: 12 34 " * 10_000, "123-45-" * 30_000, "SSN | account | 1\n" * 11_000):
+            start = time.monotonic()
+            t.blank(text)
+            self.assertLess(time.monotonic() - start, 2, text[:30])
+
+    def as_before(self):
+        """Bring the map up to date the way 0.2.0 did, which left these numbers in."""
+        for p in self.root.rglob("*.*"):
+            if p.is_file() and ".archiver" not in p.parts and p.name != "index.md":  # old enough to be taken as unchanged by their stamp alone
+                os.utime(p, ns=(time.time_ns(), time.time_ns() - 60_000_000_000))
+        t = tool()
+        with unittest.mock.patch.object(t, "blank", lambda s: s), unittest.mock.patch.object(t, "READER", 2), t.lock(self.root):
+            f = t.Folder(self.root, writing=True)
+            for e in f.state["files"].values():
+                e.pop("stamp")  # read every file again
+            f.load(), f.save()
+        self.assertEqual(self.state()["reader"], 2)
+
+    W9 = "Form W-9 SSN: 987-65-4321 Jo Birch"
+
+    def test_the_lists_of_an_earlier_version_are_corrected(self):
+        self.put("b.txt", self.W9 + " B"), self.run_tool("init"), self.run_tool("describe", "b.txt", "W-9 of Jo", "her SSN is 987-65-4321")
+        self.put("a.txt", self.W9), self.put("c.txt", self.W9 + " C"), self.put("d.md", "---\ntitle: SSN 987-65-4321\ndescription: Jo\n---\n")
+        self.put("gone.md", "---\ntitle: SSN 987-65-4321 gone\n---\n"), self.put("e.txt", "Notes")
+        self.as_before()
+        page = self.root / "index.md"
+        page.write_text(self.index().replace(f"[{self.W9} C](c.txt)", "[Jo, 987-65-4321](c.txt) - mine"), "utf-8")
+        (self.root / "gone.md").unlink(), self.as_before()
+        self.assertIn(f"* [{self.W9}](a.txt)", self.index())
+        self.assertIn("987", self.state()["gone"]["gone.md"]["title"])
+        self.assertEqual(self.run_tool("update").count("a.txt"), 1)  # still new, and nothing else is said about it
+        self.assertIn("* [Form W-9 SSN: … Jo Birch](a.txt)\n* [W-9 of Jo](b.txt) - her SSN is 987-65-4321\n* [Jo, 987-65-4321](c.txt) - mine\n* [SSN …](d.md) - Jo\n* [Notes](e.txt)\n", self.index())
+        state = self.state()
+        self.assertEqual((state["reader"], state["gone"]["gone.md"]["title"]), (3, "SSN … gone"))
+        for name in ("a.txt", "b.txt", "c.txt", "d.md"):
+            self.assertNotIn("987", json.dumps([state["files"][name]["head"], state["files"][name].get("shown")]), name)
+
+    def test_also_for_a_file_that_moved_or_cannot_be_read_now(self):
+        self.run_tool("init"), self.put("a.md", "---\ntitle: SSN 987-65-4321\n---\n"), self.put("b.txt", self.W9), self.put("c.txt", self.W9 + " C"), self.as_before()
+        self.move("a.md", "sub/a.md")
+        t = tool()
+        real = t.digest, t.online
+
+        def digest(path, st):
+            if path.endswith("b.txt"):
+                raise PermissionError
+            return real[0](path, st)
+        with unittest.mock.patch.object(t, "digest", digest), unittest.mock.patch.object(t, "online", lambda st: st.st_size == len(self.W9) + 2), t.lock(self.root):
+            f = t.Folder(self.root, writing=True)
+            f.load(), f.save()
+        self.assertIn("* [SSN …](a.md)", self.index("sub"))
+        self.assertIn("* [Form W-9 SSN: … Jo Birch](b.txt)\n* [Form W-9 SSN: … Jo Birch C](c.txt)", self.index())
+        self.assertNotIn("987", self.index() + self.index("sub") + self.words())
+
+    def test_a_line_that_came_before_its_file_is_corrected_when_the_file_is_here(self):
+        """A sync service can bring an index before the files. Our own lines in it then looked typed."""
+        long = self.W9 + " and then as many other words as it takes to make the script cut off the line it makes of them"
+        self.put("x.txt", "x"), self.run_tool("init"), self.put("a.txt", self.W9), self.put("b.txt", long), self.put("c.txt", self.W9 + " C"), self.as_before()
+        page = self.index().replace(f"[{self.W9} C]", "[Jo, SSN 987-65-4321]")
+        self.assertIn("...](b.txt)", page)
+        for n in "abc":
+            (self.root / f"{n}.txt").unlink()
+        self.run_tool("undo", "--all"), self.run_tool("init"), (self.root / "index.md").write_text(page, "utf-8"), self.as_before()
+        self.assertRegex(self.index(), r"(?s)# Not here yet.*987-65-4321.*987.*987")
+        self.put("a.txt", self.W9), self.as_before()  # one arrives before the upgrade, two after it
+        self.run_tool("update"), self.put("b.txt", long), self.put("c.txt", self.W9 + " C"), self.run_tool("update")
+        self.assertIn("* [Form W-9 SSN: … Jo Birch](a.txt)\n* [Form W-9 SSN: … Jo Birch and then", self.index())
+        self.assertIn("* [Jo, SSN 987-65-4321](c.txt)", self.index())  # somebody's own words
+        self.assertEqual(len(re.findall("987", self.index() + self.words())), 2)
+
+    def test_the_lines_of_an_index_without_records_are_corrected_too(self):
+        self.run_tool("init"), self.put("a.txt", self.W9), self.as_before()
+        (self.root / ".archiver/state.json.gz").unlink(), self.run_tool("update")
+        self.assertIn("* [Form W-9 SSN: … Jo Birch](a.txt)", self.index())
+        self.assertNotIn("987", self.index() + self.words())
+
     def test_ordinary_numbers_are_listed(self):
         for i, text in enumerate(self.FINE):
             self.put(f"f{i:02}.txt", text)

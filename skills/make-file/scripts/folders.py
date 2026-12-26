@@ -88,7 +88,7 @@ BIG = 50_000_000
 DEPTH = 20_000_000  # how far into a file we read its text
 PATIENCE, PDF_PATIENCE = 30, 30  # seconds of work for one file, and for all the PDFs in it
 COLUMNS, CELL_SIZE = 16_384, 32_767  # what Excel allows
-READER = 2  # goes up when files read differently than before; then those in AGAIN are read once more
+READER = 3  # goes up when files read differently than before; then those in AGAIN are read once more
 # Text like this is never copied into an index or our records.
 SECRET_NAME = re.compile(r"(?i)secret(?!ar)|credential|passw|api.?key|^id_(rsa|dsa|ecdsa|ed25519)$|\.(pem|p12|pfx|ppk|kdbx|jks|keystore|env)$")
 PASSWORD = r"password|passwd|passphrase|passcode|passwort|kennwort|mot de passe|contraseña|\bsenha\b"
@@ -110,7 +110,21 @@ CARD_WORD = re.compile(r"(?i)\b(visa|master ?card|maestro|amex|american express|
 CARD = re.compile(r"(?<![\w.,/+-])(?<!\d[ \u00a0\u202f])(?:[3-6]\d{3}|2[2-7]\d\d)(?:([ \u00a0\u202f.-])(?:\d{4}(?:\1\d{4}){2}(?:\1\d{1,3})?|\d{6}\1\d{4,5})|\d{9,15})(?![ \u00a0\u202f.-]?\d(?!\d?/)|\w)")
 CARD_CODE = re.compile(r"(?i)\bcvv2?\b\W*\d{3,4}\b|\bcvc2?\b\W*\d{3}\b")
 IBAN = re.compile(r"\b[A-Z]{2}\d\d(?:[ \u00a0]?[A-Z0-9]{4}){2,7}(?:[ \u00a0]?[A-Z0-9]{1,3})?\b")
-NUMBERED = re.compile(r"(?i)\b(order|invoice|tracking|shipment|parcel|reference|ref|serial|customer|policy|claim|case)\b[^\n]{0,20}$")  # what else has long numbers
+OTHER = r"\b(?:order|invoice|tracking|shipment|parcel|reference|ref|serial|customer|policy|claim|case)\b"  # what else has long numbers
+NUMBERED = re.compile(rf"(?i){OTHER}[^\n]{{0,20}}$")
+# Tax and bank numbers of the United States, and the words that tell them from other numbers. A small "ein" or "tin" can be a word like any other.
+FROM, TO, DASH = r"(?<![^\W_])", r"(?![^\W_])", "[ \u00a0]?[-‐‑–−][ \u00a0]?"  # words may be joined_like_this
+TAX_ID = rf"""{FROM}(?: ssns? | itins? | (?-i:F?EINs?|TINs?) | (?:f?ein|tin)(?=[ ]*(?:[:#|\n]|\Z)) | soc(?:ial|\.)?[ _-]?sec(?:urity|\.) | tax[ _-]?payer(?:['’]?s)? | identifying[ _](?:number|no)
+    | (?:tax | (?:fed(?:eral)?|employer|payer|recipient)(?:['’]?s)?(?:[ _](?:fed(?:eral)?|tax))?)[ _-]?(?:id|identif[a-z]+) ){TO}"""
+TAX_FORM = rf"{FROM}(?:w[-‐‑–]?(?:2[cg]?|4|9)|k[-‐‑–]1|(?<![$€£.,-])(?:1040|1065|1098|1099|1120)(?![.,]?\d)(?:[-‐‑–]?[a-z]{{1,4}})?){TO}"
+TAX_WORD = re.compile(rf"(?ix) {TAX_ID} | {TAX_FORM}")
+LAST = r"(?![^\W_]|[-‐‑–.]\d)"
+TAX_NUMBER = re.compile(rf"{FROM}(?<!\d[-‐‑–])(?:\d{{3}}(?:{DASH}|[ \u00a0])\d\d(?:{DASH}|[ \u00a0])\d{{4}}|\d\d{DASH}\d{{7}}){LAST}")
+NEAR = rf"(?:(?:(?!{OTHER})[^\d\r\n]){{0,40}}|[^\r\n]{{0,80}}\n[^\w\r]{{0,9}})"  # between a label and its number, which is on the same line or starts the next
+NINE = re.compile(rf"(?ix) ((?:{TAX_ID}|{FROM}(?:routing|aba|rtn){TO}){NEAR} | {TAX_FORM}[^\w\r]{{0,9}}) {FROM}\d{{9}}{LAST}")
+BANK_WORD = re.compile(rf"(?i){FROM}(?:bank(?:s|ing)?|routing|deposits?|checking|savings|aba){TO}")
+DATE = r"(?:(?:19|20)\d\d(?:[ -]\d\d){1,2}|(?:\d\d[ -]){1,2}(?:19|20)\d\d|(?:19|20)\d\d[ –-](?:19|20)\d\d)(?![ -]?\d)"
+ACCOUNT = re.compile(rf"""(?ix) ({FROM}(?:account|acct)(?:[ _.]*(?:no|number){TO})?(?:[ \n:\#.|=-]|\([^()\n]{{0,40}}\)){{0,9}}) {FROM}(?!{DATE})\d(?:[ \u00a0-]?\d){{5,16}}{LAST}""")
 REASONS = "link, not followed|not indexed inside|has its own setup|could not be opened"  # what we say about places we don't enter
 ENTRY = re.compile(r"[*+-] \[(.+?)\]\((\S+?)\)(?: [-–—] (.*?))?\s*$")  # some editors change the bullets and dashes
 LINK = re.compile(r"\]\((<[^<>\n]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")  # in what people write
@@ -1123,7 +1137,7 @@ def secret(text):
 
 
 def blank(text):
-    """A text without the numbers of bank accounts and cards. Ordinary invoices have them, so the rest of the text stays."""
+    """A text without the numbers of bank accounts, cards and people's taxes. Ordinary invoices have them, so the rest of the text stays."""
     def card(m):
         fits = adds_up(re.sub(r"\D", "", m[0]))
         return "…" if fits and CARD_WORD.search(text) or m[1] and (fits or not NUMBERED.search(text[:m.start()])) else m[0]
@@ -1134,7 +1148,25 @@ def blank(text):
         named = re.search(r"(?i)\biban\W*$", text[:m.start()])
         return ("…" if named else "IBAN …") + rest if named or int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1 else m[0]
 
-    return CARD.sub(card, IBAN.sub(iban, text))
+    out, bank = CARD.sub(card, IBAN.sub(iban, text)), BANK_WORD.search(text)
+    if TAX_WORD.search(text):
+        out = TAX_NUMBER.sub("…", out)
+
+    def labelled(s):
+        s = NINE.sub(r"\1…", s)
+        return ACCOUNT.sub(r"\1…", s) if bank else s
+
+    lines, top = out.split("\n"), []
+    wide = [x.count(" | ") for x in lines]
+    # In a table the label can be the word above. So the rows of one, kept apart by "\r", don't count as lines that follow each other.
+    lines = re.split("[\r\n]", labelled("".join(x + ("\r" if 0 < a == b else "\n") for x, a, b in zip(lines, wide, [*wide[1:], 0]))))[:-1]
+    for i, line in enumerate(lines):
+        cells = line.split(" | ")
+        if len(cells) == len(top) > 1:
+            lines[i] = " | ".join(labelled(f"{a} | {c}").rpartition(" | ")[2] for a, c in zip(top, cells))
+        else:
+            top = cells
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- the folder
@@ -1169,6 +1201,14 @@ def giveaway(e):
     """Whether our records of a file hold what they should not. Those of 0.1.0 can."""
     s = "\n".join([*e.get("head", []), e.get("shown") or "", *([e.get("title") or "", e.get("note") or ""] if e.get("by") == "header" else [])])
     return bool(secret(s)) or blank(s) != s
+
+
+def corrected(e):
+    """Take the numbers that `blank` knows out of our records of a file. What an agent or a person wrote stays."""
+    keys = ["title", "note"] if e.get("by") == "header" else []
+    texts = blank("\n".join([*(e.get(k) or "" for k in keys), *e.get("head", [])])).split("\n")
+    e.update(zip(keys, texts), head=[x for x in texts[len(keys):] if x])
+    e.pop("shown", None), e.pop("was", None)
 
 
 def plainly(path):
@@ -1468,11 +1508,19 @@ class Folder:
             self.splits[d, body] = split_index(body, lambda line: self.agrees(d + target(line), *said(line)[:2]))
         return self.splits[d, body]
 
+    def copied(self, path, title):
+        """Whether a title is what we made of a file's first words before `blank` knew a number in them."""
+        said = blank(title)
+        if said == title:
+            return False
+        ours = auto_title(path, self.state["files"][path], self.common() - {*said.split("; ")})
+        return said == ours or said.endswith("...") and ours.startswith(said[:-3])
+
     def agrees(self, path, title, note):
         """Whether a line says no more than our records do."""
         e = self.state["files"].get(path)
         if e:
-            return (title, note) in [(tidy(e.get("title", "")), tidy(e.get("note", ""))), (e.get("shown") or auto_title(path, e, self.common()), ""), (e.get("was"), "")]
+            return not note and self.copied(path, title) or (title, note) in [(tidy(e.get("title", "")), tidy(e.get("note", ""))), (e.get("shown") or auto_title(path, e, self.common()), ""), (e.get("was"), "")]
         e = self.state["gone"].get(path) or {"title": name(path), "note": self.state["folders"].get(path, "")}
         return (title, unexplained(note)) == (tidy(e["title"]), tidy(e.get("note", "")))
 
@@ -1527,9 +1575,11 @@ class Folder:
         old, now, lost = self.state["files"], {}, self.state["gone"]
         new, changed, moved, unread = [], [], [], []
         last = self.state.get("ran", 0)
+        leaks = {p for p, e in old.items() if giveaway(e)} if self.stale else ()
+        for p in leaks:  # here and not only below: a file may be out of reach now, or have moved
+            corrected(old[p])
         for e in lost.values() if self.stale else ():
-            for k in ("head", "shown", "was"):
-                e.pop(k, None)
+            corrected(e), e.pop("head")
         for path, full in self.files.items():
             e = old.get(path)
             try:
@@ -1537,16 +1587,17 @@ class Folder:
                 if not stat.S_ISREG(st.st_mode):
                     continue
                 stamp = [st.st_size, st.st_mtime_ns, st.st_ctime_ns]
-                again = self.stale and (os.path.splitext(path)[1].lower() in AGAIN or e and giveaway(e))
+                again = self.stale and (os.path.splitext(path)[1].lower() in AGAIN or path in leaks)
                 # A file touched within seconds of our last look may have changed right after it.
                 if e and not again and e.get("stamp") == stamp and st.st_mtime_ns < last - 2_000_000_000 and self.closed(full, st) == (e.get("private") == "private"):
                     now[path] = e
                     continue
                 h = digest(full, st)
                 lines = head(full) if not online(st) else []
-                top = {k: blank(v) for k, v in header(full).items()} if path.lower().endswith(".md") and not online(st) else {}
+                top = header(full) if path.lower().endswith(".md") and not online(st) else {}
                 hide = self.private(full, st, lines)
-                lines = [x for x in blank("\n".join(lines)).split("\n") if x]
+                texts = blank("\n".join([*top.values(), *lines])).split("\n")  # together, because a word in one tells what a number in another is
+                top, lines = dict(zip(top, texts)), [x for x in texts[len(top):] if x]
                 if hide:  # a header is written to be listed, unless it gives the secret away itself
                     lines, top = [], {} if hide == "private" or any(SECRET_TEXT.search(x) or secret(x) and not SECRET_HINT.search(x) for x in top.values()) else top
             except Exception:
@@ -1618,6 +1669,10 @@ class Folder:
         if unread:
             self.notes.append("Could not be read: " + ", ".join(map(shown, unread[:10])) + (f" and {len(unread) - 10} more" if len(unread) > 10 else ""))
         self.state["files"], self.state["reader"] = now, READER
+        for p, e in now.items():  # our own line, which looked typed because the index was here before the file
+            if e.get("by") == "hand" and not e.get("note") and self.copied(p, e.get("title") or ""):
+                for k in ("title", "note", "at", "by"):
+                    e.pop(k, None)
         self.state["ran"] = time.time_ns()
         today = os.environ.get("FOLDERS_TODAY") or dt.date.today().isoformat()
         due = [p for p, e in now.items() for d in re.findall(r"check after (\d{4}-\d\d-\d\d)", e.get("note", "")) if d < today]
