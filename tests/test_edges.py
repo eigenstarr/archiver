@@ -266,15 +266,15 @@ class Private(Case):
         self.root.chmod(0o755)
         if any(not p.stat().st_mode & 0o055 for p in self.root.parents):
             self.skipTest("the temporary folder is itself closed to others")
-        pin = self.put("pin.txt", "secret 4711")
+        pin = self.put("pin.txt", "secret maroon")
         self.put("open.txt", "hello all")
         self.run_tool("init")
-        self.assertIn("4711", self.index())
+        self.assertIn("maroon", self.index())
         pin.chmod(0o600)
         self.run_tool("update")
         self.assertIn("* [pin.txt, private](pin.txt)", self.index())
         self.assertIn("hello all", self.index())
-        self.assertNotIn(b"4711", gzip.decompress((self.root / ".archiver/state.json.gz").read_bytes()))
+        self.assertNotIn(b"maroon", gzip.decompress((self.root / ".archiver/state.json.gz").read_bytes()))
 
 
 class CloudFiles(Case):

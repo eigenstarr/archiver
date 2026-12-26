@@ -507,7 +507,7 @@ class Email(Case):
     def test_the_index_line_starts_with_the_subject(self):
         self.save("a.eml", b"Received: from x\r\n" * 400 + bytes(mail("The rate goes up.", "New rate for Acme", files=[("pay.xlsx", RATES, "application/octet-stream")]))), self.run_tool("init")
         self.assertRegex(self.index(), r"\* \[New rate for Acme; From: Bo ")
-        self.assertNotIn("845", json.dumps(self.stored()))
+        self.assertNotIn("845", json.dumps({k: v for k, v in self.stored()["files"]["a.eml"].items() if k not in ("hash", "stamp")}))  # those two can hold any digits
         self.assertIn("The rate goes up.", self.stored()["files"]["a.eml"]["head"])
 
     def test_a_password_that_was_packed_stays_out_of_the_index(self):

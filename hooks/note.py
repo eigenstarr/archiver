@@ -1,17 +1,32 @@
 """Tells an agent how to find files, when a session or a subagent starts inside a folder that has been set up.
 
 A session's note also brings the indexes up to date and says what changed. It names files and never quotes them:
-text in a file could give the agent orders. Always ends with 0, because hooks.json tries another Python after a failure."""
+text in a file could give the agent orders.
+
+hooks.json starts it with `python3`, then with `python` and how the first went: 0, or True in PowerShell. Then there is
+nothing left to do. `||` would be shorter, but Windows PowerShell doesn't know it, and hooks run there without Git Bash."""
 import json
 import os
 import pathlib
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import traceback
 
 TOOL = pathlib.Path(__file__).resolve().parent.parent / "scripts" / "folders.py"
+
+
+def command(*paths):
+    """Works as written in sh, and on Windows in Git Bash, PowerShell and cmd."""
+    out = []
+    for p in paths:
+        s = pathlib.Path(p).as_posix()
+        out.append(f'"{s}"' if os.name == "nt" and shlex.quote(s) != s and not set(s) & set("$`") else shlex.quote(s))
+    if os.name == "nt" and out[0] != pathlib.Path(paths[0]).as_posix():  # PowerShell only prints a program's name in quotes
+        out[0] = next((n for n in ("python", "python3") if (w := shutil.which(n)) and os.path.samefile(w, paths[0])), out[0])
+    return " ".join(out)
 
 
 def changes(root):
@@ -25,7 +40,7 @@ def changes(root):
             return "The indexes are still being brought up to date. That finishes by itself, and `find` already works, only slower. What changed is not listed this time."
         out.seek(0), err.seek(0)
         if not code:
-            return out.read().decode("utf-8", "replace").strip()
+            return out.read().decode("utf-8", "replace").replace("\r\n", "\n").strip()
         print(err.read().decode("utf-8", "replace"), file=sys.stderr)
     return "The indexes could not be brought up to date. To see why, run the command above with `update --paths`."
 
@@ -41,7 +56,7 @@ def main(event):
     sys.path.insert(0, str(TOOL.parent))
     sys.dont_write_bytecode = True  # the plugin's folder stays as it was installed
     from folders import clean  # here, so that it costs nothing outside a set-up folder
-    run = " ".join(shlex.quote(pathlib.Path(p).as_posix()) for p in (sys.executable, TOOL))
+    run = command(sys.executable, TOOL)
     index = f'"{clean(root.as_posix())}/index.md"'
     if event == "SubagentStart":
         note = f"""This folder is indexed. To find or answer anything from its files, start with `{run} find WORDS`. It also searches inside Word, Excel, PDF and email files. The same command with `read FILE FILE` prints their text. {index} is the way in for browsing."""
@@ -57,7 +72,8 @@ Changes since last time:
 
 if __name__ == "__main__":
     try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        main(sys.argv[1])
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+        if sys.argv[2:] not in (["0"], ["True"]):
+            main(sys.argv[1])
     except Exception:
         traceback.print_exc()
