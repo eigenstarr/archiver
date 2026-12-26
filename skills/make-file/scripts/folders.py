@@ -120,7 +120,7 @@ TAX_ID = rf"""{FROM}(?: ssns? | s\.[ ]?s\.(?:[ ]?n\b\.?|(?=[ ]?(?:\#|nos?\b|numb
 TAX_FORM = rf"(?:{FROM}|(?<=form))(?:w[-‐‑–]?(?:2[cg]?|4|9)|k[-‐‑–]1|(?<![$€£.,-])(?:1040|1065|1098|1099|1120)(?![.,]?\d)(?:[-‐‑–]?[a-z]{{1,4}})?){TO}"
 TAX_WORD = re.compile(rf"(?ix) {TAX_ID} | {TAX_FORM}")
 LAST = r"(?![^\W_]|[-‐‑–.]\d)"
-TAX_NUMBER = re.compile(rf"{FROM}(?<!\d[-‐‑–])(?:\d{{3}}(?:{DASH}|[ \u00a0])\d\d(?:{DASH}|[ \u00a0])\d{{4}}|\d\d{DASH}\d{{7}}){LAST}")
+TAX_NUMBER = re.compile(rf"{FROM}(?<!\d[-‐‑–])(?:\d{{3}}(?:{DASH}|[ \u00a0])\d\d(?:{DASH}|[ \u00a0])\d{{4}}|(?<!\d\.)\d{{3}}\.\d\d\.\d{{4}}|\d\d{DASH}\d{{7}}){LAST}")
 BOXED = re.compile(rf"{FROM}(?<!\d[ -])\d(?:[ \n|‐‑–-]{{1,3}}\d(?!\d)){{8}}(?![ ]?\d){TO}")  # a digit to a box
 NINE = rf"{FROM}\d{{9}}{LAST}"
 NINE_LABEL = rf"(?:{TAX_ID}|{FROM}(?:routing|aba|rtn){TO})"
@@ -1189,9 +1189,10 @@ def blank(text):
             if bare[i] and not bare[i - 1:i] == [True]:  # as many labels of other numbers right above as there are numbers: they are those
                 n = next((k for k, b in enumerate(bare[i:]) if not b), len(lines) - i)
                 others = n <= i and all(map(COUNTER.search, lines[i - n:i]))
-            if not (others if bare[i] else COUNTER.search(above)):
+            last = above.rpartition("…")[2]  # a label that has its number needs no other
+            asks = len(NINE_LABEL.findall(last)) + (len(ACCOUNT_NUMBER.findall(last)) if bank else 0)
+            if line.count("…") < asks or not (others if bare[i] else COUNTER.search(above)):
                 line = labelled(f"{above[-200:]}\n{line}").rpartition("\n")[2]
-                last = above.rpartition("…")[2]  # a label that has its number needs no other
                 line = named(line, bare[i] and nine or NINE_LABEL.search(last), bank and (bare[i] and account or ACCOUNT_NUMBER.search(last)))
         lines[i] = above = line
         last = line.rpartition("…")[2]

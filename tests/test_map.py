@@ -246,11 +246,16 @@ class PrivateThings(Case):
         "SSNs: 123456789, 987654321 and 123454321": "SSNs: …, … and …",
         "SSN of the customer\nInvoice number\n123456789\n987654321": "SSN of the customer; Invoice number; …; …",
         "Customer's social security number\n123456789": "Customer's social security number; …",
+        "Customer: Jo Birch, SSN\n987654321": "Customer: Jo Birch, SSN; …", "Claim number Social security number\n987654321": "Claim number Social security number; …",
+        "Case no. 4471 Taxpayer identification number\n987654321": "Case no. 4471 Taxpayer identification number; …", "Employee's social security number Case no.\n987654321": "Employee's social security number Case no.; …",
+        "Claim number Social security number\nWC-2025-88 987654321": "Claim number Social security number; WC-2025-88 …", "Customer no. PAYER'S TIN RECIPIENT'S TIN\n88 12-3456789 987654321": "Customer no. PAYER'S TIN RECIPIENT'S TIN; 88 … …",
+        "Form W-9 SSN 987.65.4321.": "Form W-9 SSN ….",
         "Form W-9\n9 8 7\n6 5\n4 3 2 1\nor 1 2 – 3 4 5 6 7 8 9": "Form W-9; …; …; …; or …",
         "Jo SS# 987-65-4321": "Jo SS# …", "Jo SS No. 987654321": "Jo SS No. …", "Jo S.S.N. 987-65-4321": "Jo S.S.N. …", "Jo S.S. No. 987-65-4321": "Jo S.S. No. …", "Employer I.D. number 12-3456789": "Employer I.D. number …", "FormW-2 Jo 987-65-4321": "FormW-2 Jo …",
         "Form 1120S for Alder LLC, 12-3456789": "Form 1120S for Alder LLC, …",
         "Schedule K-1 (Form 1065)\nPartner's identifying number\n123-45-6789": "Schedule K-1 (Form 1065); Partner's identifying number; …"}
     BANKS = {
+        "First Bank\nCustomer ID 4471 Account number\n000123456789": "First Bank; Customer ID 4471 Account number; …",
         "First Bank\nRouting number\nAccount number\nAccount type\n021000021\n000123456789\nChecking": "First Bank; Routing number; Account number; Account type; …; …; Checking",
         "Routing number Account number Type\n021000021 000123456789 Checking": "Routing number Account number Type; … … Checking",
         "Bank account numbers: 000123456, 000123457": "Bank account numbers: …, …",
@@ -294,7 +299,7 @@ class PrivateThings(Case):
     def test_numbers_that_look_like_them_stay(self):
         fine = ["Invoice 123456789", "Order 12-3456789", "Call 212-555-0147", "Springfield 62704-1234", "Customer account 4471 invoice 88", "Form W-2 for Jo, SSN XXX-XX-6789", "1099-NEC 2025", "Part 123-45-6789",
                 "Form W-9 invoice 123456789", "Tax ID on request, order no. 123456789", "Ein Angebot 12-3456789", "Form 1099-NEC Call 212-555-0147, Springfield 62704-1234", "First Bank account 2025-01-15 statement", "Savings account 2024-2025", "Bank account 12 2025", "Bank account 20251231", "Tax ID: 12-3456789\n555666777 Main order", "Tax ID on request\nInvoice number\n555666777", "Invoice number Tax ID\n555666777 12-3456789",
-                "First Bank\nAccount number\nCall 212-555-0147 or (212) 555-0147\n212-555-0147\n2025-12-31\nSpringfield 62704-1234", "Form W-2 months 1 2 3 4 5 6 7 8 9 10 11 12", "Bank account? Call 212-555-0147",
+                "First Bank\nAccount number\nCall 212-555-0147 or (212) 555-0147\n212-555-0147\n2025-12-31\nSpringfield 62704-1234", "Form W-9 from 192.168.10.1234 and 192.168.1.20", "Form W-9, version 2.987.65.4321 or 987.65.4321.1", "Form W-2 months 1 2 3 4 5 6 7 8 9 10 11 12", "Bank account? Call 212-555-0147",
                 "Customer account 44710023", "Savings account 1250000.00", "The bank was built in 1987654"]
         for i, text in enumerate(fine):
             self.put(f"f{i:02}.txt", text)
