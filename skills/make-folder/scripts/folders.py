@@ -98,8 +98,8 @@ WORD_AND_DIGIT = r"(?=\S{5})(?-i:[a-z])[a-z_.!-]*\d"
 SECRET_LOGIN = re.compile(rf"""(?ix)
     (?<!last[ ])\b(?:{LOGIN}|{USER})(?:[ ](?:details|data|info|name))?(?:[ ]for[ ][^\n:]{{1,40}})?["']?\s*[:=]\s*\S
     | \b(?:login[ ](?:details|data)|zugangsdaten)\b
-    | \b(?:{LOGIN}\b[^\n]*?\S@\S | (?:{LOGIN}|{USER})\b[^\n]*?\s{WORD_AND_DIGIT})
-    | \b(?:{LOGIN}|{USER})[^\w\n]*\n\s*(?-i:[a-z])\S*[ ]*(?:\n|\Z)
+    | \b(?:{LOGIN}\b[^\n]{{0,60}}?(?:\S@\S|\s{WORD_AND_DIGIT}) | {USER}\s{WORD_AND_DIGIT})
+    | (?m:^)[^\n]{{0,30}}\b(?:{LOGIN}|{USER})[^\w\n]*\n\s*(?-i:[a-z])\S*[ ]*(?:\n|\Z)
     | \b{LOGIN}\b[^\n]{{0,40}}\n\s*(?=\S*[a-z])(?=\S*[\d@])\S{{5,}}[ ]*(?:\n|\Z)""")
 CARD_WORD = re.compile(r"(?i)\b(visa|master ?card|maestro|amex|american express|(credit|debit|bank) ?cards?|card|kreditkarte|karte|carte|tarjeta)\b")
 CARD = re.compile(r"(?<![\w.,/+-])(?<!\d[ \u00a0\u202f])(?:[3-6]\d{3}|2[2-7]\d\d)(?:([ \u00a0\u202f.-])(?:\d{4}(?:\1\d{4}){2}(?:\1\d{1,3})?|\d{6}\1\d{4,5})|\d{9,15})(?![ \u00a0\u202f.-]?\d(?!\d?/)|\w)")
@@ -871,17 +871,18 @@ def sound(data):
     prints, news = data.get("indexes", {}).values(), data.get("news", {})
     return (all_(dict, entries) and all_(list, prints) and all_(list, news.values()) and all_(str, [p for k in ("new", "changed", "gone") for p in news.get(k, [])])
             and all(isinstance(m, list) and len(m) == 2 and all_(str, m) for m in news.get("moved", [])) and all_(int, [data.get("ran", 0)])
-            and all_(str, [*data.get("folders", {}).values(), *data.get("made", []), *data.get("listed", []), *itertools.chain(*prints)])
-            and all(isinstance(e.get("hash"), str) and all_((str, type(None)), map(e.get, ("title", "note", "at", "by", "shown", "private"))) and all_(list, [e.get("head", []), e.get("stamp", [])])
+            and all_(str, [*data.get("folders", {}).values(), *data.get("made", []), *data.get("listed", []), *data.get("typed", []), *itertools.chain(*prints)])
+            and all(isinstance(e.get("hash"), str) and all_((str, type(None)), map(e.get, ("title", "note", "at", "by", "shown", "was", "private"))) and all_(list, [e.get("head", []), e.get("stamp", [])])
                     and all_(str, e.get("head", [])) and all_(int, [*e.get("stamp", []), e.get("waiting") or 0]) for e in entries))
 
 
 class Folder:
     def __init__(self, root, writing=False):
         self.root = root
+        self.our_turn = writing if callable(writing) else lambda: True
         self.notes, self.failed, self.foreign = [], [], []
         self.files, self.dirs, self.others, self.leftovers, self.audiences, self.splits = {}, [""], {}, [], {}, {}
-        self.state = {"files": {}, "folders": {}, "indexes": {}, "gone": {}, "made": [], "listed": [], "news": {}}
+        self.state = {"files": {}, "folders": {}, "indexes": {}, "gone": {}, "made": [], "listed": [], "news": {}, "typed": []}  # typed: folders whose line a person wrote
         self.fresh, self.stale = True, False  # stale: an older version of this tool read the files
         f = root / STATE
         if f.is_file():
@@ -1095,7 +1096,7 @@ class Folder:
         """Whether a line says no more than our records do."""
         e = self.state["files"].get(path)
         if e:
-            return (title, note) in [(tidy(e.get("title", "")), tidy(e.get("note", ""))), (e.get("shown") or auto_title(path, e, self.common()), "")]
+            return (title, note) in [(tidy(e.get("title", "")), tidy(e.get("note", ""))), (e.get("shown") or auto_title(path, e, self.common()), ""), (e.get("was"), "")]
         e = self.state["gone"].get(path) or {"title": name(path), "note": self.state["folders"].get(path, "")}
         return (title, unexplained(note)) == (tidy(e["title"]), tidy(e.get("note", "")))
 
@@ -1135,8 +1136,9 @@ class Folder:
                     note = unexplained(note)
                     if title not in {tidy(name(path)), link(path[len(d):])}:
                         note = "; ".join(x for x in (title, note) if x)
-                    if note:
+                    if note and folders.get(path) != note:
                         folders[path] = note
+                        self.state["typed"] += [path] * (path not in self.state["typed"])
                     elif not unfamiliar:
                         folders.pop(path, None)
                 elif gone.get(path, {}).get("waiting") or (not self.agrees(path, title, note) if path in self.past else note or not self.fresh):
@@ -1185,12 +1187,12 @@ class Folder:
                 e["stamp"] = stamp
                 if again or hide != e.get("private"):  # we read it better now, or its permissions changed
                     e.update(head=lines, private=hide)
-                    e.pop("shown", None)
+                    e.pop("shown", None), e.pop("was", None)
                     if hide and e.get("by") == "header":
                         e.update(title="", note="")
                 now[path] = e
                 continue
-            now[path] = {"hash": h, "stamp": stamp, "head": lines, **({"private": hide} if hide else {})}
+            now[path] = {"hash": h, "stamp": stamp, "head": lines, **({"private": hide} if hide else {k: e[k] for k in ("shown",) if e and k in e})}
             if e and e.get("by") in {"agent", "hand"}:
                 now[path].update({k: e[k] for k in ("title", "note", "at", "by") if k in e})
             elif top.get("title") or top.get("description"):
@@ -1199,7 +1201,7 @@ class Folder:
         gone = [p for p in old if p not in now]
         for p in gone:
             if old[p].get("title"):
-                lost[p] = {k: v for k, v in old[p].items() if k not in {"head", "shown"}}
+                lost[p] = {k: v for k, v in old[p].items() if k not in {"head", "shown", "was"}}
         by_hash, ever = {}, {**lost, **old}
         for p in dict.fromkeys([*gone, *lost]):
             by_hash.setdefault(ever[p]["hash"], []).append(p)
@@ -1232,6 +1234,7 @@ class Folder:
             a, b = parent(a), parent(b)
             if a and b and a not in self.dirs and a in self.state["folders"]:
                 self.state["folders"].setdefault(b, self.state["folders"][a])
+                self.state["typed"] += [b] * (a in self.state["typed"])
         if unread:
             self.notes.append("Could not be read: " + ", ".join(map(shown, unread[:10])) + (f" and {len(unread) - 10} more" if len(unread) > 10 else ""))
         self.state["files"], self.state["reader"] = now, READER
@@ -1256,6 +1259,8 @@ class Folder:
 
     def save(self, tries=5):
         """Write the records, then every index that differs."""
+        if not self.our_turn():
+            raise Overtaken("Another run took over while this one was paused, so nothing was saved. Run it again.")
         self.absorb([d for d, body in self.bodies.items() if self.body(d) != body])  # edited while we read the files
         files, folders = self.state["files"], self.state["folders"]
         first, inside, below, total, later = {}, {}, {}, {}, self.waiting()
@@ -1331,6 +1336,12 @@ class Folder:
                 out.setdefault(parent(p), []).append(entry(e["title"], p[len(parent(p)):], e["note"]))
         return out
 
+    def typed(self, d):
+        """The lines in folder d that a person wrote."""
+        files, folders = self.state["files"], self.state["folders"]
+        return {"Folders": [entry(name(p), p[len(d):], folders[p]) for p in sorted({*self.state["typed"]} & folders.keys() & self.places) if parent(p) == d],
+                "Files": [entry(e["title"], name(p), e.get("note", "") + f" {CHANGED}" * (e.get("at") != e["hash"])) for p, e in files.items() if e.get("by") == "hand" and parent(p) == d]}
+
     def place(self, p, url):
         """The line for something we list but don't enter or follow."""
         if p in self.others:
@@ -1344,8 +1355,11 @@ class Folder:
         twin = first[e["hash"]]
         copy = f"same file as /{twin}" if twin != p and not e["hash"].startswith("~") else ""
         if not e.get("title"):
-            e["shown"] = name(p) if copy else auto_title(p, e, self.common())
-            return entry(e["shown"], name(p), copy)
+            said = name(p) if copy else auto_title(p, e, self.common())
+            if e.get("shown", said) != said:
+                e["was"] = e["shown"]  # the index still says this if we are stopped before we write it
+            e["shown"] = said
+            return entry(said, name(p), copy)
         note = "; ".join(x for x in (e.get("note", ""), copy) if x)
         return entry(e["title"], name(p), f"{note} {CHANGED}" if e.get("at") != e["hash"] else note)
 
@@ -1431,9 +1445,13 @@ def auto_title(path, e, common, size=90):
     return s or f"{tidy(name(path))}, {why.get(e['hash'][:6]) or why.get(e['hash'][:5]) or 'not read'}"
 
 
+class Overtaken(SystemExit):
+    """We were paused for so long, for example by a sleeping computer, that another run took our turn."""
+
+
 @contextlib.contextmanager
 def lock(root, make=True):
-    """One run at a time. Agents call this tool in parallel."""
+    """One run at a time. Agents call this tool in parallel. Gives a way to ask whether it is still our turn."""
     f = root / HOME / "lock"
     me = f"{os.getpid()} {time.time_ns()}"
     done, start = threading.Event(), time.monotonic()
@@ -1475,7 +1493,7 @@ def lock(root, make=True):
 
     threading.Thread(target=beat, daemon=True).start()
     try:
-        yield
+        yield mine
     finally:
         done.set()
         if mine():
@@ -1548,7 +1566,7 @@ def report(f, new, changed, gone, moved, due, limit=30, paths=False):
     some("New", new, about)
     some("Changed", changed, about)
     some("Moved", moved, lambda m: f"{say(m[0])} -> {say(m[1])}")
-    some("Gone", gone)
+    some("Gone", gone, lambda p: say(p) + (f" (was: {'; '.join(filter(None, map(f.state['gone'][p].get, ('title', 'note'))))})" if p in f.state["gone"] and not paths else ""))
     some("Review date passed", due, lambda p: shown(p) if paths else f"{p}: {files[p].get('note', '')}")
     advice = ["A new or changed file can make an older description wrong. Read it before relying on those."] if new or changed else []
     if paths:  # what we say ourselves first, then nothing but names
@@ -1602,8 +1620,8 @@ def cmd_init(a):
     outer = next((d for d in root.parents if (d / HOME).is_dir()), None)
     if outer:
         sys.exit(f"Already part of the setup at {outer}. Run: folders update")
-    with lock(root):
-        f = Folder(root, writing=True)
+    with lock(root) as mine:
+        f = Folder(root, writing=mine)
         f.load()
         agents = root / "AGENTS.md"
         had = agents.read_bytes() if agents.is_file() else b""
@@ -1646,13 +1664,15 @@ def no_pdf(f):
 
 def cmd_update(a):
     root = find_root(a.dir)
-    with lock(root, make=False):
-        f = Folder(root, writing=True)
-        result = f.load()
-        if not a.paths:  # everything since someone last asked, and then it has been told
-            result, f.state["news"] = (*f.unseen, result[4]), {}
-        renew_agents(f)
-        f.save()
+    for last in (False, False, True):
+        with contextlib.suppress(*[] if last else [Overtaken]), lock(root, make=False) as mine:
+            f = Folder(root, writing=mine)
+            result = f.load()
+            if not a.paths:  # everything since someone last asked, and then it has been told
+                result, f.state["news"] = (*f.unseen, result[4]), {}
+            renew_agents(f)
+            f.save()
+            break
     print(report(f, *result, paths=a.paths))
 
 
@@ -1738,8 +1758,8 @@ def cmd_describe(a):
     root = find_root()
     rows = [(a.file, a.title, a.note)] if a.file else [tuple(x.strip() for x in (line.split("|", 2) + ["", ""])[:3]) for line in sys.stdin if line.strip()]
     good, touched = 0, set()
-    with lock(root, make=False):
-        f = Folder(root, writing=True)
+    with lock(root, make=False) as mine:
+        f = Folder(root, writing=mine)
         f.load()
         find = places(root, [*f.state["files"], *f.dirs[1:], *f.others])
         for file, title, note in rows:
@@ -1755,6 +1775,7 @@ def cmd_describe(a):
                 f.state["news"] = {k: [x for x in v if path != (x[1] if k == "moved" else x)] for k, v in f.state["news"].items()}
             else:
                 f.state["folders"][path] = "; ".join(x for x in (title, note) if x)
+                f.state["typed"] = [p for p in f.state["typed"] if p != path]
         f.save()
     print("\n".join([f"Described {good} of {len(rows)}.", *f.failed,
                      *(f"Only `folders find` shows it, because {d}{INDEX} is somebody else's." for d in f.foreign if d in touched)]))
@@ -1899,8 +1920,8 @@ def cmd_new(a):
         if same and (part not in names or here / part == d):
             sys.exit(f"Already there: {(here / same[0]).relative_to(root).as_posix()}/")
         here /= part
-    with lock(root, make=False):
-        f = Folder(root, writing=True)
+    with lock(root, make=False) as mine:
+        f = Folder(root, writing=mine)
         missing = [p for p in (d, *d.parents) if not p.exists()]
         d.mkdir(parents=True, exist_ok=True)
         f.load()
@@ -1917,10 +1938,10 @@ def cmd_undo(a):
     if root != start:
         sys.exit(f'This is part of a larger setup. To undo all of it, run: folders undo "{root}"')
     kept, left, stuck, removed, seen = [], [], [], 0, set()
-    with lock(root):
-        f = Folder(root, writing=True)
+    with lock(root) as mine:
+        f = Folder(root, writing=mine)
         f.load()
-        typed = f.waiting()
+        waiting = f.waiting()
         for here, subs, names in os.walk(root):  # everywhere, also in folders that have since become a package
             subs[:] = [x for x in subs if x != HOME and f.reachable(os.path.relpath(os.path.join(here, x), root).replace(os.sep, "/"))]
             for n in names:
@@ -1938,10 +1959,11 @@ def cmd_undo(a):
                 continue
             top = re.match(r"---\r?\n.*?\n---\r?\n", body, re.S)
             own = f.split(d, body)[0][len(top[0]) if top else 0:].strip("\n")
-            own = "\n\n".join(x for x in (own, f"# {WAITING}\n\n" + "\n".join(typed[d]) if d in typed else "") if x)
+            own = "\n\n".join(x for x in (own, f"# {WAITING}\n\n" + "\n".join(waiting[d]) if d in waiting else "") if x)
+            words = "".join(f"# {title}\n\n" + "\n".join(rows) + "\n\n" for title, rows in f.typed(d).items() if rows)
             try:
-                if own and not a.all:
-                    write(page, ((top[0] if top else "") + own + "\n\n" + MARK + "\n").encode("utf-8", "surrogateescape"))
+                if (own or words) and not a.all:
+                    write(page, ((top[0] if top else "") + own + "\n\n" * bool(own) + MARK + "\n" + words).encode("utf-8", "surrogateescape"))
                     kept.append(d + INDEX)
                 else:
                     patiently(page.unlink)

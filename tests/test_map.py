@@ -1,15 +1,17 @@
 """The map stays true: what changed is told until someone has looked, dead links are found, and private things stay out."""
 import gzip
 import json
-import pathlib
+import os
 import re
+import signal
 import subprocess
 import sys
+import time
 import unittest
 import unittest.mock
 
 from test_edges import tool
-from test_folders import TOOL
+from test_folders import MARK, TOOL
 from test_hooks import Case as Hooks
 
 
@@ -78,6 +80,12 @@ class NotLookedAtYet(Case):
                 (self.root / ".archiver/state.json.gz").write_bytes(gzip.compress(json.dumps({**self.state(), "news": odd}).encode()))
                 self.assertIn("damaged", self.run_tool("update"))
                 self.assertIn("[Contract](a.txt)", self.index())
+
+    def test_a_file_that_is_gone_shows_its_description_once_more(self):
+        """If it was moved and changed in one go, nobody can tell. The words are there to be used again."""
+        self.put("a.txt"), self.run_tool("init"), self.run_tool("describe", "a.txt", "Contract", "in force"), (self.root / "a.txt").unlink()
+        self.assertNotIn("Contract", self.note())
+        self.assertIn("Gone:\n  a.txt (was: Contract; in force)", self.run_tool("update"))
 
     def test_records_of_0_1_0_load(self):
         self.put("a.txt"), self.run_tool("init"), self.run_tool("describe", "a.txt", "Contract", "in force")
@@ -195,7 +203,6 @@ class PrivateThings(Case):
         for e in state["files"].values():
             e["stamp"][1] -= 10**10
             t = e["stamp"][1]
-        import os
         for n in "ab":
             os.utime(self.root / f"{n}.txt", ns=(t, state["files"][f"{n}.txt"]["stamp"][1]))
             state["files"][f"{n}.txt"]["stamp"][2] = os.stat(self.root / f"{n}.txt").st_ctime_ns
@@ -255,6 +262,41 @@ class WhileWeRun(Case):
         self.assertFalse((self.root / "s").exists())
         self.assertEqual(f.failed, [])
 
+    @unittest.skipUnless(hasattr(signal, "SIGSTOP"), "needs a way to pause a program")
+    def test_a_run_that_was_paused_does_not_undo_what_others_saved(self):
+        self.put("a.txt", "one"), self.put("b.pdf", "%PDF"), self.run_tool("init"), self.put("b.pdf", "%PDF 2"), self.put("bin/pdftotext", "#!/bin/sh\nsleep 1\n").chmod(0o755)
+        env = {**os.environ, "PATH": f"{self.root}/bin:{os.environ['PATH']}"}
+        for command, code in (["update"], 0), (["describe", "b.pdf", "B"], 1):
+            with self.subTest(command):
+                self.put("b.pdf", f"%PDF {command}")
+                p = subprocess.Popen([sys.executable, str(TOOL), *command], cwd=self.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                while not (self.root / ".archiver/lock").exists():
+                    time.sleep(0.01)
+                time.sleep(0.3)
+                p.send_signal(signal.SIGSTOP)
+                self.run_tool("describe", "a.txt", f"Described {code}")  # takes the lock over after 10 seconds
+                p.send_signal(signal.SIGCONT)
+                out, err = p.communicate(timeout=60)
+                self.assertEqual(p.returncode, code, out + err)
+                self.assertIn("Run it again" if code else "Changed", out + err)
+                self.assertIn(f"[Described {code}](a.txt)", self.index())
+                self.assertIn(f"Described {code}", json.dumps(self.state()))
+
+    def test_an_automatic_line_that_was_not_replaced_in_time_is_not_taken_for_a_typed_one(self):
+        self.put("a.txt", "rent is due in May"), self.put("b.txt", "bee"), self.run_tool("init"), self.put("a.txt", "cancelled")
+        t, real = tool(), tool().write
+
+        def write(path, *rest):
+            if path.name == "index.md":
+                raise PermissionError(13, "killed here")
+            real(path, *rest)
+        with unittest.mock.patch.object(t, "write", write), t.lock(self.root):
+            f = t.Folder(self.root, writing=True)
+            f.load(), f.save()
+        page = self.root / "index.md"
+        page.write_text(self.index().replace("[bee]", "[My words]"), "utf-8"), self.run_tool("update")
+        self.assertIn("* [cancelled](a.txt)\n* [My words](b.txt)", self.index())
+
     def test_a_command_that_waited_for_undo_does_not_set_the_folder_up_again(self):
         self.put("a.txt"), self.run_tool("init")
         t = tool()
@@ -277,6 +319,22 @@ class Undo(Case):
             self.assertTrue((self.root / "Trips/Norway").is_dir())
             self.assertIn("Trips/Norway" if args == ["undo"] else "Nothing to undo", out)
         self.assertEqual([p.name for p in self.root.rglob("*") if p.is_file()], ["a.txt"])
+
+
+    def test_keeps_lines_that_a_person_wrote(self):
+        self.put("a.txt", "one"), self.put("b.txt", "two"), self.put("s/c.txt", "three"), self.put("t/d.txt", "four"), self.run_tool("init")
+        self.run_tool("describe", "b.txt", "Described"), self.run_tool("describe", "t", "Described")
+        f = self.root / "index.md"
+        f.write_text(self.index().replace("[one](a.txt)", "[MY OWN](a.txt) - ask Bob").replace("(s/) - 1 file", "(s/) - My papers"), "utf-8")
+        self.run_tool("update")
+        for _ in range(2):  # the second time from the page alone
+            self.assertIn("Kept, because something was written in them by hand or by an agent: index.md\n", self.run_tool("undo"))
+            self.assertEqual(self.index().partition(MARK)[2], "\n# Folders\n\n* [s](s/) - My papers\n\n# Files\n\n* [MY OWN](a.txt) - ask Bob\n\n")
+        self.assertFalse((self.root / "s/index.md").exists())
+        self.run_tool("init")
+        self.assertIn("* [MY OWN](a.txt) - ask Bob\n* [two](b.txt)", self.index())
+        self.run_tool("undo", "--all")
+        self.assertFalse(f.exists())
 
 
 class Advice(Case):
