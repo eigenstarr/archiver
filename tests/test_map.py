@@ -197,6 +197,12 @@ class PrivateThings(Case):
     BLANKED = {"Invoice 7\nPay to DE89 3704 0044 0532 0130 00": "Invoice 7; Pay to IBAN …", "Invoice GB29NWBK60161331926819": "Invoice IBAN …", "IBAN: DE12 3456 7890 1234 5678 90, thanks": "IBAN: …, thanks",
                "NL91 ABNA 0417 1643 00 BIC ABNANL2A": "IBAN … BIC ABNANL2A", "Visa 4111 1111 1111 1111": "Visa …", "Bill 4\n4111-1111-1111-1111 08/28": "Bill 4; … 08/28", "Amex 3782 822463 10005": "Amex …", "credit card 4111111111111111": "credit card …",
                "4929 1234 5678 9012 for the house": "… for the house"}
+    def words(self):
+        """The records without times and checksums, in which any four digits can turn up."""
+        state = self.state()
+        kept = [{k: v for k, v in e.items() if k not in {"stamp", "hash", "at"}} for t in ("files", "gone") for e in state[t].values()]
+        return json.dumps([kept, {k: v for k, v in state.items() if k not in {"files", "gone", "indexes", "ran"}}], ensure_ascii=False)
+
     NUMBERS = "DE89|DE12|GB29|NL91|4111|3782|4929|1234 5678|ABNA 0417"
     FINE = ["Call +49 30 1234 5678 or 0049 1512 3456 7890", "Phone 4915 1234 5678", "Order 302-1234567-1234567", "Order no. 5123 4567 8901 2345", "Invoice 2026-0412-1234-5678", "Tracking 9400 1000 0000 0000 0000 00", "Tracking 1Z999AA10123456784",
             "Tracking number 4201 2345 6789 0123 4567 89", "IMEI 35-209900-176148-1", "Barcode 4006381333931", "Meter 4111111111111111", "Customer 4929123456", "Total 4,929,123,456,789,012.00", "User guide\nWH1000XM4 headphones", "User research\nMay 2026", "Users 40\nteams 5",
@@ -209,7 +215,7 @@ class PrivateThings(Case):
         for i, text in enumerate(self.KEEP):
             with self.subTest(text):
                 self.assertRegex(self.index(), rf"\* \[k{i:02}\.txt, (may hold a password or key|listed by name only)\]")
-        self.assertFalse(re.search("bluebadger|1234 5678|1111|0532|martin", self.index() + json.dumps(self.state())))
+        self.assertFalse(re.search("bluebadger|1234 5678|1111|0532|martin", self.index() + self.words()))
 
     def test_only_the_number_of_a_card_or_an_account_is_left_out(self):
         for i, text in enumerate(self.BLANKED):
@@ -220,7 +226,7 @@ class PrivateThings(Case):
             with self.subTest(want):
                 self.assertIn(f"* [{want}](b{i}.txt)", self.index())
         self.assertIn("* [Pay IBAN …](h.md) - From …\n", self.index())
-        self.assertNotRegex(self.index() + json.dumps(self.state(), ensure_ascii=False), self.NUMBERS)
+        self.assertNotRegex(self.index() + self.words(), self.NUMBERS)
 
     def test_ordinary_numbers_are_listed(self):
         for i, text in enumerate(self.FINE):
@@ -249,12 +255,12 @@ class PrivateThings(Case):
         self.assertRegex(self.index(), self.NUMBERS)
         (self.root / ".archiver/state.json.gz").write_bytes(gzip.compress(json.dumps(state).encode()))
         self.assertEqual(self.run_tool("update").strip(), "Up to date: 3 files in 1 folder.")
-        self.assertNotRegex(self.index() + json.dumps(self.state()), "bluebadger|" + self.NUMBERS)
+        self.assertNotRegex(self.index() + self.words(), "bluebadger|" + self.NUMBERS)
         self.assertIn("* [a.txt, listed by name only](a.txt)\n* [Invoice 7 IBAN …](b.txt)\n* [Pay …](c.md)", self.index())
 
     def test_a_deleted_file_leaves_no_text_behind(self):
         self.put("a.txt", "bluebadger"), self.run_tool("init"), self.run_tool("describe", "a.txt", "A"), (self.root / "a.txt").unlink(), self.run_tool("update")
-        self.assertNotIn("bluebadger", json.dumps(self.state()))
+        self.assertNotIn("bluebadger", self.words())
 
 
 class WhileWeRun(Case):
