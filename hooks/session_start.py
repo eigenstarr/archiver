@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-tool = pathlib.Path(__file__).resolve().parent.parent / "bin" / "folders"
+tool = pathlib.Path(__file__).resolve().parent.parent / "scripts" / "folders.py"
 try:
     cwd = pathlib.Path(json.loads(sys.stdin.buffer.read()).get("cwd") or ".").resolve()
 except ValueError:

@@ -92,7 +92,7 @@ def one(job):
         root.mkdir()
         subprocess.run([str(case_dir / "place-files.sh")], cwd=root, check=True)
         if config == "without_skill":
-            subprocess.run(["python3", str(REPO / "bin/folders"), "undo", "--all"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["python3", str(REPO / "scripts/folders.py"), "undo", "--all"], cwd=root, check=True, capture_output=True)
         before = snap(root)
         r = agent(prompt, root, model, config == "with_skill", "2026-06-30")
         checks = [g.read_text("utf-8").split("---\n", 2)[2].strip() for g in sorted((case_dir / "graders").glob("*.md"))]

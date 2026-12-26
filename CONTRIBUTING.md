@@ -12,7 +12,7 @@ Everyone is welcome. Three kinds of help matter most:
 python3 tests
 ```
 
-- `bin/folders` uses only what comes with Python, never goes online, and never changes a person's file. A bug that breaks that last promise comes before everything else.
+- `scripts/folders.py` uses only what comes with Python, never goes online, and never changes a person's file. A bug that breaks that last promise comes before everything else.
 - Every fix starts with a test that fails without it.
 - Skills stay short. Their text costs tokens in every session.
 - Report results that go against us too.

@@ -72,11 +72,11 @@ The [convention](docs/CONVENTION.md) is one page. It follows the [Open Knowledge
 
 ## Without Claude Code
 
-The script works on its own, and any agent that can read files can use the indexes. `folders` below is `python3 archiver/bin/folders`.
+The script works on its own, and any agent that can read files can use the indexes. `folders` below is `python3 archiver/scripts/folders.py`.
 
 ```bash
 git clone https://github.com/eigenstarr/archiver
-python3 archiver/bin/folders init ~/Documents/Company
+python3 archiver/scripts/folders.py init ~/Documents/Company
 ```
 
 | Command | What it does |

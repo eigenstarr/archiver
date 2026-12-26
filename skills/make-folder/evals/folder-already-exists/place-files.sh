@@ -7,5 +7,5 @@ python3 "$repo/benchmark/generate.py" "$tmp" > /dev/null
 cp -Rp "$tmp/messy/." .
 mkdir -p agent/notes
 printf -- '---\ntype: Note\ntitle: Finch Brewery\ndescription: What we have learned about working with Finch Brewery.\n---\n\n- Greta prefers calls to email.\n' > agent/notes/finch-brewery.md
-python3 "$repo/bin/folders" init . > /dev/null
+python3 "$repo/scripts/folders.py" init . > /dev/null
 rm -r "$tmp"
