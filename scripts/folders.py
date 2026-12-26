@@ -272,6 +272,13 @@ RICH_SIGNS = {"tab": "\t", "cell": " | ", "nestcell": " | ", "\\~": " ", "\\_": 
 GAP = "\ue000"  # a space that has to stay
 
 
+@functools.cache
+def as_a_page():
+    """How to ask pdftotext for columns side by side. The one by Xpdf, often found on Windows, can put a cell in the wrong row with -layout."""
+    said = subprocess.run(["pdftotext", "-h"], capture_output=True, timeout=10)
+    return "-table" if b"-table" in said.stdout + said.stderr else "-layout"
+
+
 def narrow(text):
     """Pages of a PDF with less white between the columns. It goes from all lines of a table alike, so that a sum stays under its heading."""
     out, table = [], []
@@ -678,7 +685,7 @@ class Reader:
         def run(name, **more):
             start = time.monotonic()
             try:
-                return subprocess.run(["pdftotext", *(["-l", "1"] if self.brief else []), *(["-layout"] if self.wide else []), name, "-"], capture_output=True, timeout=max(self.wait, 0.01), **more)
+                return subprocess.run(["pdftotext", *(["-l", "1"] if self.brief else []), *([as_a_page()] if self.wide else []), name, "-"], capture_output=True, timeout=max(self.wait, 0.01), **more)
             finally:
                 self.wait -= time.monotonic() - start
         if path:
