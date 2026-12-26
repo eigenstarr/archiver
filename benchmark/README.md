@@ -39,6 +39,7 @@ python3 skill_evals.py /tmp/skill-tests/iteration-1 --reps 3
 | Here | What it is |
 |---|---|
 | `corpus.py`, `generate.py` | Build the invented folder, its questions and its key |
+| `household/` | Builds a second invented folder, a family's papers: `python3 household/corpus.py /tmp/household` |
 | `unseen/` | Ten questions written afterwards by a separate agent. Don't tune against these |
 | `results/` | Every run behind [the results](../docs/RESULTS.md) |
 | `first-look/` | The earlier, easier test. The folders it used are in `prepared.tar.gz` |
