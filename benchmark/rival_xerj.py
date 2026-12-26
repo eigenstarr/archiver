@@ -39,7 +39,7 @@ import tempfile
 import threading
 import time
 
-from run import COPIES, PROMPT, agent, right, short, table
+from run import COPIES, PROMPT, agent, keep_failed, right, short, table
 
 PREFIX = "company"
 NOTE = f'The documents in this folder are indexed with xerj under the prefix `{PREFIX}`. To find something in them, use the MCP tool `xerj_search` with prefix "{PREFIX}" first, before listing files or using grep.'
@@ -113,17 +113,19 @@ def one(job, a, key, ports):
         if a.block:
             extra += ["--disallowedTools", *(f"Bash(*{b}*)" for b in a.block)]
         env = {"XERJ_URL": f"http://localhost:{port}", "PATH": f"{tools}{os.pathsep}{os.environ['PATH']}"}
+        failed = []
         for attempt in range(3):
             try:
                 r = agent(PROMPT.format(q=q["question"], today=a.today), work, a.model, False, a.date, extra=extra, env=env)
                 break
-            except (RuntimeError, subprocess.TimeoutExpired):
+            except (RuntimeError, subprocess.TimeoutExpired) as e:
+                failed.append(str(e)[-300:])
                 if attempt == 2 or stopping.wait(20):
                     raise
         if r.get("servers", {}).get("xerj") != "connected":
             raise RuntimeError(f"the agent had no xerj tools: {r.get('servers')}")
         ans = short(r["text"])
-        return dict(row, model=a.model, answer=ans, right=right(key[str(q["id"])], ans), **r)
+        return dict(row, model=a.model, answer=ans, right=right(key[str(q["id"])], ans), **r, **({"failed": failed} if failed else {}))
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
         return dict(row, error=str(e)[:300])
     finally:
@@ -148,6 +150,7 @@ def main():
     qs, key = json.load(open(a.questions)), json.load(open(a.key))
     out = pathlib.Path(a.out)
     rows = [json.loads(x) for x in out.read_text().splitlines()] if out.exists() else []
+    keep_failed(out, rows)
     rows = [r for r in rows if "error" not in r]
     done = {(r["id"], r["rep"]) for r in rows if r["version"] == "xerj"}
     jobs = [(q, rep) for q in qs for rep in range(a.reps) if (q["id"], rep) not in done]
@@ -163,6 +166,7 @@ def main():
         f.writelines(json.dumps(r) + "\n" for r in rows)
         try:
             for n, r in enumerate(pool.map(lambda j: one(j, a, key, ports), jobs), 1):
+                r["idle"] = idle
                 rows.append(r)
                 f.write(json.dumps(r) + "\n"), f.flush()
                 print(f"{n}/{len(jobs)} xerj q{r['id']} {'ERROR ' + r['error'] if 'error' in r else ('right' if r['right'] else 'WRONG: ' + r['answer'])}", file=sys.stderr)
