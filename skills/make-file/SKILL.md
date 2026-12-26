@@ -1,9 +1,12 @@
 ---
 name: make-file
 description: Create a new file in the right place, with a clear name and a short header saying what it is, so it can be found later. Use this whenever you are about to write a document, note, summary, report, list, plan, letter or any other file into a folder someone keeps, even if they only say "write that up", "save this" or "make me a doc". Not for source code.
+compatibility: Python 3.11+. pdftotext (Poppler) to read PDFs.
 ---
 
 # Make a file
+
+`folders` below is `python3 "${CLAUDE_SKILL_DIR}/scripts/folders.py"` (`python` on Windows). If that path still shows a `$`, use the folder this file is in.
 
 A file is only useful later if someone can tell what it is without opening it. That takes a good place, a good name, and one honest sentence at the top.
 

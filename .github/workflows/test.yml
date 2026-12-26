@@ -18,3 +18,12 @@ jobs:
         run: python tests test_safety.NothingIsLost
         env:
           REPEAT: 15
+  plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: claude plugin validate --strict .

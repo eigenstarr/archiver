@@ -1,9 +1,12 @@
 ---
 name: map-folder
 description: Set up an existing folder so that agents can find things in it cheaply, by putting an index.md in every folder without moving or changing any file. Use this when someone wants to index, map, organize or "make sense of" a messy folder, shared drive or Documents folder, complains that you read too many files or can't find things, or wants a folder made agent-friendly.
+compatibility: Python 3.11+. pdftotext (Poppler) to read PDFs.
 ---
 
 # Map a folder
+
+`folders` below is `python3 "${CLAUDE_SKILL_DIR}/scripts/folders.py"` (`python` on Windows). If that path still shows a `$`, use the folder this file is in.
 
 A script lists every file by its first lines, at no cost. Your job is the small part it can't do: say which version counts when several look alike.
 

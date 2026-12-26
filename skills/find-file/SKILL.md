@@ -1,9 +1,12 @@
 ---
 name: find-file
 description: Find a file, or answer a question from someone's files, by searching the folder indexes and the text inside Word and PDF files in one step instead of opening everything. Use this first whenever a question depends on documents in a folder that has an index.md or .archiver, such as "what's our current rate for Acme", "where's the lease", "which invoices are unpaid", even if the user never mentions files or an index.
+compatibility: Python 3.11+. pdftotext (Poppler) to read PDFs.
 ---
 
 # Find a file
+
+`folders` below is `python3 "${CLAUDE_SKILL_DIR}/scripts/folders.py"` (`python` on Windows). If that path still shows a `$`, use the folder this file is in.
 
 `folders find` searches every index line and the text inside text, Word, Excel and PDF files, and prints one line per match. It costs a few hundred tokens. Opening a contract costs thousands, and a plain text search can't see inside Word or PDF files at all.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the invented company folder in the current directory and indexes it.
 set -eu
-repo="$(cd "$(dirname "$0")/../../../.." && pwd)"
+repo="$(cd "$(dirname "$0")/../../.." && pwd)"
 tmp="$(mktemp -d)"
 python3 "$repo/benchmark/generate.py" "$tmp" > /dev/null
 cp -Rp "$tmp/messy/." .

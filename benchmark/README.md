@@ -30,7 +30,7 @@ python3 run.py --out /tmp/results.jsonl \
   --version refreshed=/tmp/versions/refreshed+plugin
 ```
 
-The filing skills have their own tests, in the format of Claude's skill-creator:
+The filing skills have their own tests, in [`evals/`](../evals). This runs them with and without the skills, and checks what is on disk afterwards:
 
 ```bash
 python3 skill_evals.py /tmp/skill-tests/iteration-1 --reps 3

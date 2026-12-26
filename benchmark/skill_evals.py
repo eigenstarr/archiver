@@ -120,7 +120,7 @@ if __name__ == "__main__":
     ap.add_argument("out"), ap.add_argument("--reps", type=int, default=2), ap.add_argument("--model"), ap.add_argument("--jobs", type=int, default=5)
     ap.add_argument("--only", default="with_skill,without_skill")
     a = ap.parse_args()
-    cases = sorted(p.parent for p in REPO.glob("skills/*/evals/*/prompt.md"))
+    cases = sorted(p.parent for p in REPO.glob("evals/*/*/prompt.md"))
     jobs = [(c, k, n, pathlib.Path(a.out).resolve(), a.model) for n in range(1, a.reps + 1) for c in cases for k in a.only.split(",")]
     with cf.ThreadPoolExecutor(a.jobs) as pool:
         list(pool.map(one, jobs))
