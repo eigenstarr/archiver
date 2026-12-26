@@ -112,6 +112,8 @@ def files(words):
 
 def shell(command):
     opened, searched, listed, asked, loop = [], [], [], [], []
+    for name in re.findall(r"""(\w+)=(?:"[^"]*|'[^']*|\S*)folders\.py""", command):  # F="python3 .../folders.py"; $F read ...
+        command = re.sub(rf"\$(?:{name}\b|\{{{name}\}})", "folders.py", command)
     program = PROGRAM.search(command)
     if program:  # a small program: the documents it names
         opened = files(w for w in re.findall(r"""(?<=["'])[^"'\n]+(?=["'])""", command) if re.search(r"[^/\\*]\.\w+$", w) and "%" not in w)

@@ -20,6 +20,7 @@ class Label(Case):
             ("Bash: folders find acme rate 2>/dev/null | head -20", "asked the map for", ["acme rate"], True),
             ('Bash: folders find acme && folders read "Clients/a b.pdf"', "asked the map, opened", ["a b.pdf"], True),
             ('Bash: python3 /x/folders.py read "Clients/R&D (old).pdf" b.txt', "opened", ["R&D (old).pdf", "b.txt"], False),
+            ('Bash: F="python3 /x/folders.py"; $F read "a b.pdf"; ${F} find acme; cat Clients/index.md', "asked the map, opened", ["a b.pdf", "index.md"], True),
             ("Read: /tmp/run-1/Company/Clients/index.md", "opened", ["index.md"], True),
             ("Read: /tmp/run-1/Company/Scans/scan 7.png", "opened", ["scan 7.png"], False),
             ("Bash: ls -la; find . -type f | head -300", "listed", ["the folder"], False),
