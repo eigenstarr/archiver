@@ -39,6 +39,21 @@ python3 skill_evals.py /tmp/skill-tests/iteration-1 --reps 3
 | Here | What it is |
 |---|---|
 | `corpus.py`, `generate.py` | Build the invented folder, its questions and its key |
+| `rival_xerj.py` | The same questions with xerj instead of Archiver |
 | `unseen/` | Ten questions written afterwards by a separate agent. Don't tune against these |
 | `results/` | Every run behind [the results](../docs/RESULTS.md) |
 | `first-look/` | The earlier, easier test. The folders it used are in `prepared.tar.gz` |
+
+## Compare with xerj
+
+[xerj](https://github.com/xerj-org/xerj) is a local search engine with a Claude plugin for documents. This asks the same questions in sessions that have xerj instead of Archiver. Install xerj, clone its repository for the plugin, and use the same results file, so that one table shows them all:
+
+```bash
+python3 rival_xerj.py --out /tmp/results.jsonl \
+  --questions unseen/questions.json --key unseen/key.json \
+  --folder /tmp/versions/messy --plugin /tmp/xerj/plugins/xerj-knowledge
+```
+
+Run it before or after `run.py`, not at the same time. Every session gets its own copy of the folder and its own xerj server, with the folder already indexed. The time that took is in the results and isn't charged to the agent. The agent is also told that the index exists: in our four trials without that, it never used xerj. `--untold` leaves that out.
+
+xerj normally downloads a small model so it can also search by meaning. We ran it without internet, so ours ranked by words only. Yours may do better.
