@@ -103,13 +103,13 @@ class Excel(Case):
     def test_numbers_as_a_person_sees_them(self):
         formats = ["0%", '#,##0.00\\ "days"', "00000", "0.00E+00", '[$€-407]#,##0.00;[Red]-0.00']
         cells = [845.0, 0.30000000000000004, 1250.50, 4930170123456, (0.19, 1), (63.335, 2), (1067, 3), (12345.678, 4), (5880.6, 5)]
-        self.assertEqual(self.read(book(("S", [cells]), formats=formats)), "845 | 0.3 | 1250.5 | 4930170123456 | 19% | 63.34 | 01067 | 12345.678 | 5880.6")
+        self.assertEqual(self.read(book(("S", [cells]), formats=formats)), "845 | 0.3 | 1250.5 | 4930170123456 | 19% | 63.34 days | 01067 | 12345.678 | €5880.6")
 
     def test_dates_and_times_by_their_format(self):
         formats = [14, "dd/mm/yyyy", '[$-409]d\\ mmmm\\ yyyy;@', "yyyy-mm-dd hh:mm", "h:mm", "[h]:mm", "mmm", '#,##0.00\\ "days"']
         cells = [(46082, 1), (46082, 2), (46082, 3), (46082.60416666666, 4), (0.5625, 5), (1.5625, 6), (46082, 7), (46082, 8), 46082, '<c r="J1" t="d"><v>2026-03-01T00:00:00</v></c>']
         self.assertEqual(self.read(book(("S", [cells]), formats=formats)),
-                         "2026-03-01 | 2026-03-01 | 2026-03-01 | 2026-03-01 14:30 | 13:30 | 37:30 | 2026-03-01 | 46082 | 46082 | 2026-03-01")
+                         "2026-03-01 | 2026-03-01 | 2026-03-01 | 2026-03-01 14:30 | 13:30 | 37:30 | 2026-03-01 | 46082 days | 46082 | 2026-03-01")
 
     def test_dates_counted_from_1904(self):
         self.assertEqual(self.read(book(("S", [[(44620, 1)]]), formats=[14], workbook='<workbookPr date1904="1"/>')), "2026-03-01")
@@ -174,7 +174,27 @@ class Excel(Case):
     def test_letters_in_a_number_format_do_not_make_it_a_date(self):
         formats = ["#,##0.00 CHF", "0.00 USD", "General USD", "mm:ss.0", "[<1]0.0%;0", "000\\-00\\-0000", "(000) 000-0000", "0.0,"]
         cells = [(845, 1), (845, 2), (845, 3), (0.5, 4), (5, 5), (0.5, 5), (12345678, 6), (301234567, 7), (1250000, 8)]
-        self.assertEqual(self.read(book(("S", [cells]), formats=formats)), "845 | 845 | 845 | 12:00 | 5 | 50% | 012-34-5678 | (030) 123-4567 | 1250000")
+        self.assertEqual(self.read(book(("S", [cells]), formats=formats)), "845 CHF | 845 USD | 845 USD | 12:00 | 5 | 50% | 012-34-5678 | (030) 123-4567 | 1250000")
+
+    def test_money_and_units_stand_around_the_figure(self):
+        formats = {"[$£-809]#,##0.00": "£1250.5", "#,##0.00 [$€-40C]": "1250.5 €", '"$"#,##0.00_);\\("$"#,##0.00\\)': "$1250.5", '0"%"': "1251%", '0" months"': "1251 months", '0.0,,"M"': "1250.5", '"INV-"00000': "INV-01251",
+                   "[$USD] #,##0.00": "USD 1250.5", "0.0 %": "125050 %", '_-[$£-809]* #,##0.00_-;-[$£-809]* #,##0.00_-;_-[$£-809]* "-"??_-;_-@_-': "£1250.5", '"EUR"* 0.0': "EUR 1250.5", '"Yes";"Minus; no";"No"': "Yes", ";;;": "1250.5", "[$-409]0.0": "1250.5"}
+        self.assertEqual(self.read(book(("S", [[(1250.5, i)] for i in range(1, len(formats) + 1)]), formats=[*formats])).split("\n"), [*formats.values()])
+        minus = {'"$"#,##0.00_);[Red]\\("$"#,##0.00\\)': "-$1250.5", '#,##0.00 €;[Red]-#,##0.00 €': "-1250.5 €", '0;"owed "0': "-owed 1251"}
+        self.assertEqual(self.read(book(("S", [[(-1250.5, i)] for i in range(1, 4)]), formats=[*minus]), "b.xlsx").split("\n"), [*minus.values()])
+        self.assertEqual(self.read(book(("S", [[(0, 1), (0, 2)]]), formats=['"Yes";;"No"', '_-[$£-809]* 0.0_-;0;_-[$£-809]* "-"??_-']), "c.xlsx"), "No | £0")
+        self.assertEqual(self.read(book(("S", [[(-0.5, 1), (0, 1), (-0.5, 2)]]), formats=["dd/mm/yyyy", "h:mm"]), "d.xlsx"), "-0.5 | 0 | -0.5")
+        for word in ("£1250.5", "1250.5", "£1,250.50", "-1250.5", "(1,250.50)", "1251%", "1251.0%", "$1250.5", "125050%"):
+            self.assertIn("a.xlsx |", self.run_tool("find", word), word)
+
+    def test_dates_are_found_the_way_people_write_them(self):
+        self.save("a.xlsx", book(("S", [["Start", (46082, 1)]]), formats=[14])), self.put("b.txt", "It may take 3 years, says March & Co."), self.run_tool("init")
+        for words in (["1 March 2026"], ["1", "march", "2026"], ["March", "2026"], ["1", "Mar", "2026"], ["March 1, 2026"], ["1st March 2026"], ["01/03/2026"], ["1.3.2026"], ["3/1/2026"]):
+            out = self.run_tool("find", *words)
+            self.assertTrue(out.startswith("a.xlsx |"), (words, out))
+            self.assertIn("    Start | 2026-03-01", out)
+        for word in ("02/03/2026", "May", "March"):
+            self.assertNotIn("a.xlsx", self.run_tool("find", word), word)
 
     def test_dates_written_out_keep_their_time(self):
         c = '<c t="d"><v>{}</v></c>'.format
@@ -194,6 +214,9 @@ class Excel(Case):
         self.assertEqual(self.read(book(("S", [cells])), "a.xlsx"), "TRUE | | Smith & Co <x> | 7")
         sheet = "<?xml version='1.0'?><!-- made by <b>X</b> --><x:worksheet><x:sheetData><x:row><x:c><x:v>845</x:v></x:c></x:row></x:sheetData></x:worksheet>"
         self.assertEqual(self.read(book(("S", []), more={"xl/worksheets/sheet1.xml": sheet}), "b.xlsx"), "845")
+
+    def test_a_damaged_style_does_not_hide_the_sheet(self):
+        self.assertEqual(self.read(book(("S", [[(845, 0), (46082, 1)]]), more={"xl/styles.xml": '<styleSheet><cellXfs><xf numFmtId="x"/><xf numFmtId="14"/></cellXfs></styleSheet>'})), "845 | 2026-03-01")
 
     def test_a_hidden_sheet_is_marked(self):
         data = book(("Now", [["x"]]), ("Old", [["y"]]), more={"xl/workbook.xml": '<workbook><sheets><sheet name="Now" r:id="r1"/><sheet name="Old" state="veryHidden" r:id="r2"/></sheets></workbook>'})
@@ -400,6 +423,11 @@ class Limits(Case):
         out = self.quick(head + many + b"--b0--\n", "b.eml")
         self.assertIn("word 2999", out[0])
         self.assertFalse(out[2])
+
+    def test_a_long_line_in_the_report_of_a_mail_server(self):
+        head = b"From: a@b.test\nTo: c@d.test\nContent-Type: multipart/report; boundary=X\n\n--X\nContent-Type: message/delivery-status\n\nReporting-MTA: dns; x.test\n\n"
+        out = self.quick(head + b"Final-Recipient: zebra\nStatus: \xe9" + b" long text" * 40_000 + b"\n\n--X--\n", "a.eml")
+        self.assertIn("Final-Recipient: zebra\nStatus: ", out[0])
 
     def test_a_file_that_takes_too_long_counts_as_partly_read(self):
         t = tool()
@@ -671,6 +699,8 @@ class OpenDocument(Case):
     def test_slides(self):
         page = '<draw:page><draw:frame><draw:text-box><text:p>{}</text:p></draw:text-box></draw:frame></draw:page>'.format
         self.assertEqual(self.read(pack({"content.xml": page("Roof plan") + page("Costs 900<text:page-number>&lt;number&gt;</text:page-number>")}), "a.odp"), "Roof plan\nCosts 900")
+        notes = '<presentation:notes draw:style-name="x"><draw:frame><draw:text-box><text:p>{}</text:p></draw:text-box></draw:frame></presentation:notes></draw:page>'.format
+        self.assertEqual(self.read(pack({"content.xml": page("Roof").replace("</draw:page>", notes("say thanks")) + page("Costs").replace("</draw:page>", notes(""))}), "b.odp"), "Roof\nNotes: say thanks\nCosts")
 
     def test_one_with_a_password(self):
         out = self.read(pack({"content.xml": "\x01\x07zK\x90" * 99, "META-INF/manifest.xml": '<manifest:file-entry><manifest:encryption-data manifest:checksum="x"/></manifest:file-entry>'}), "a.ods")
@@ -692,13 +722,15 @@ class Siblings(Case):
 
 class Charts(Case):
     def test_read_says_when_a_file_has_them(self):
-        line = "[has charts, which can't be read]"
-        files = {"a.docx": {"word/document.xml": "<w:p><w:t>lease</w:t></w:p>", "word/charts/chart1.xml": "<c:chart/>"}, "a.pptx": {"ppt/slides/slide1.xml": "<a:p><a:t>lease</a:t></a:p>", "ppt/charts/chartEx3.xml": "<c:chart/>"},
-                 "a.xlsx": {"xl/worksheets/sheet1.xml": '<row><c t="inlineStr"><is><t>lease</t></is></c></row>', "xl/charts/chart1.xml": "", "xl/charts/chart2.xml": ""},
-                 "a.odt": {"content.xml": "<text:p>lease</text:p>", "META-INF/manifest.xml": '<manifest:file-entry manifest:full-path="Object 1/" manifest:media-type="application/vnd.oasis.opendocument.chart"/>'}}
+        line = "[has charts, and their figures can't be read]"
+        chart = ("<c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Rates </a:t></a:r><a:r><a:t>&amp; fees</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:ser><c:tx><c:strRef><c:f>A!B1</c:f><c:strCache><c:pt idx='0'><c:v>North</c:v></c:pt></c:strCache></c:strRef></c:tx>"
+                 "<c:cat><c:strRef><c:strCache><c:pt><c:v>2025</c:v></c:pt><c:pt><c:v>Acme</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:pt><c:v>845</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser></c:plotArea></c:chart>")
+        files = {"a.docx": {"word/document.xml": "<w:p><w:t>lease</w:t></w:p>", "word/charts/chart1.xml": chart}, "a.pptx": {"ppt/slides/slide1.xml": "<a:p><a:t>lease</a:t></a:p>", "ppt/charts/chart3.xml": chart, "ppt/charts/chartEx1.xml": ""},
+                 "a.xlsx": {"xl/worksheets/sheet1.xml": '<row><c t="inlineStr"><is><t>lease</t></is></c></row>', "xl/charts/chart1.xml": chart}}
         for name, parts in files.items():
-            self.assertEqual(self.read(pack(parts), name), "lease\n" + line, name)
-        self.assertNotIn("charts", self.index())
+            self.assertEqual(self.read(pack(parts), name), "lease\nChart: Rates & fees; North; 2025; Acme\n" + line, name)
+        self.assertEqual(self.read(pack({"content.xml": "<text:p>lease</text:p>", "META-INF/manifest.xml": '<manifest:file-entry manifest:full-path="Object 1/" manifest:media-type="application/vnd.oasis.opendocument.chart"/>'}), "a.odt"), "lease\n" + line)
+        self.assertNotIn("hart", self.index())
         self.assertNotIn("charts", self.read(pack({"word/document.xml": "<w:p><w:t>lease</w:t></w:p>"}), "b.docx"))
 
 
@@ -717,6 +749,8 @@ class RichText(Case):
         self.assertIn("Gültig new 845\n", out)
         self.assertNotIn("700", out)
         self.assertRegex(out, r"x \| 845")
+        fonts = rb"{\fonttbl{\f0\fcharset0 Arial;}{\f1\fnil\fcharset204{\*\fname Arial;}Arial CYR;}}"
+        self.assertEqual(self.read(rb"{\rtf1\ansi\ansicpg1252" + fonts + rb"\f0 {\b \u8364 }845 {\f1\'c4\'ee\'e3} M\'fc\par}", "c.rtf"), "€845 Дог Mü")
         self.assertEqual(self.read(b"rate 845\n" + b"more words " * 20 + b"\0", "b.txt").split("\n")[0], "rate 845")
 
 
@@ -793,6 +827,7 @@ class Numbers(Case):
         self.assertEqual(self.finds("2.2026"), {"date"})
         self.assertEqual(self.finds("1250300"), {"longer"})
         self.assertEqual(self.finds("900"), {"list"})
+        self.assertEqual(self.finds("-900"), {"list"})
 
 
 class Upgrade(Case):
