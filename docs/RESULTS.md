@@ -89,6 +89,7 @@ Read that gap with care. 15 of the 19 misses are about keeping the index, which 
 
 - One invented folder, one kind of business. A second, different folder is the most useful thing to add.
 - 230 files. We timed the script on 20,000, but no agent has worked in a folder that size.
+- Linux only. The script passes its tests on macOS and Windows too, but no agent has been measured there.
 - One agent, Claude Code. Others can read the indexes, but we haven't measured them.
 - The agents that wrote the folder and the questions knew roughly what the project was about, though not what was being compared.
 - Nobody has used this for months on a real folder yet.

@@ -96,7 +96,7 @@ It uses no AI and never goes online.
 - **A map can be out of date.** The script marks a file that has changed since it was described. It can't tell that a new letter overrules an old contract. That takes `refresh-map`.
 - **Scans need a look.** Photos and scanned pages have no text to search. They are listed as `not read` until an agent looks at them.
 - **It is not a lock.** Anyone who can open a folder can read its index, which shows the first words of its files. Text that looks like a password or key is left out, but don't count on that. Set up private areas separately.
-- **Tested on Linux so far.** The test suite is set up to run on macOS and Windows as well.
+- **The script is tested on Linux, macOS and Windows.** The agents were only measured on Linux, and nobody has tried the plugin on Windows yet.
 
 ## Help make it better
 
