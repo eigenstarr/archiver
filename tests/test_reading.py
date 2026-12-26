@@ -681,6 +681,67 @@ class WordFiles(Case):
         self.assertEqual(self.read(pack({"word/document.xml": body}), "a.docx"), "boxed\nafter")
 
 
+class Clauses(Case):
+    """The numbers that Word counts itself, so that "see clause 11.2" can be followed."""
+    LEVELS = [("decimal", "%1."), ("decimal", "%1.%2"), ("lowerLetter", "(%3)"), ("lowerRoman", "%4)"), ("upperRoman", "%5"), ("bullet", "\uf0b7")]
+    NUM = '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>'
+
+    def abstract(self, levels=LEVELS, more={}, start=1):
+        return '<w:abstractNum w:abstractNumId="0">' + "".join(f'<w:lvl w:ilvl="{i}" w:tplc="1"><w:start w:val="{start}"/><w:numFmt w:val="{kind}"/>{more.get(i, "")}<w:lvlText w:val="{text}"/><w:rPr/></w:lvl>' for i, (kind, text) in enumerate(levels)) + "</w:abstractNum>"
+
+    def doc(self, paragraphs, abstract=None, nums=NUM, styles="", name="a.docx"):
+        body = "".join(f"<w:p>{'<w:pPr>' + p + '</w:pPr>' if p else ''}<w:r><w:t>{text}</w:t></w:r></w:p>" for p, text in paragraphs) if isinstance(paragraphs, list) else paragraphs
+        return self.read(pack({"word/document.xml": body, "word/numbering.xml": f"<w:numbering>{abstract or self.abstract()}{nums}</w:numbering>", "word/styles.xml": f"<w:styles>{styles}</w:styles>"}), name)
+
+    @staticmethod
+    def at(level, num=1):
+        return f'<w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="{num}"/></w:numPr>'
+
+    def test_levels_letters_and_bullets(self):
+        a = self.at
+        paragraphs = [(a(0), "Term"), (a(1), "x"), (a(1), "x"), (a(2), "x"), (a(2), "x"), (a(3), "x"), ("", "Between"), (a(0, 0), "None"), (a(4), "x"), (a(5), "x"), (a(0), "Rate"), (a(1), "x"), (a(2), "x")]
+        self.assertEqual(self.doc(paragraphs), "1. Term\n1.1 x\n1.2 x\n(a) x\n(b) x\ni) x\nBetween\nNone\nI x\n- x\n2. Rate\n2.1 x\n(a) x")
+
+    def test_clause_eleven_from_a_style(self):
+        level = {0: '<w:pStyle w:val="H1"/>', 1: '<w:pStyle w:val="H2"/>'}
+        styles = ('<w:style w:type="paragraph" w:styleId="H1"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr></w:style><w:style w:type="paragraph" w:styleId="H2"><w:basedOn w:val="H1"/><w:pPr><w:numPr><w:ilvl w:val="1"/></w:numPr></w:pPr></w:style>'
+                  '<w:style w:type="paragraph" w:styleId="Sub"><w:basedOn w:val="H2"/></w:style><w:style w:type="paragraph" w:styleId="Off"><w:basedOn w:val="H1"/><w:pPr><w:numPr><w:numId w:val="0"/></w:numPr></w:pPr></w:style>')
+        s = '<w:pStyle w:val="{}"/>'.format
+        out = self.doc([(s("H1"), f"Clause {i}") for i in range(1, 12)] + [(s("H2"), "Notice"), (s("Sub"), "Rate"), (s("Off"), "Plain")], self.abstract(more=level), styles=styles)
+        self.assertTrue(out.endswith("10. Clause 10\n11. Clause 11\n11.1 Notice\n11.2 Rate\nPlain"), out)
+        self.assertIn("11.2 Rate", self.run_tool("find", "11.2"))
+
+    def test_starts_and_restarts(self):
+        nums = self.NUM + '<w:num w:numId="2"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="7"/></w:lvlOverride></w:num><w:num w:numId="3"><w:abstractNumId w:val="0"/></w:num>'
+        a = self.at
+        self.assertEqual(self.doc([(a(0), "x"), (a(0), "x"), (a(0, 2), "x"), (a(0, 2), "x"), (a(0, 3), "x")], nums=nums), "1. x\n2. x\n7. x\n8. x\n9. x")
+        self.assertEqual(self.doc([(a(0), "x"), (a(1), "x"), (a(0), "x"), (a(1), "x")], self.abstract(more={1: '<w:lvlRestart w:val="0"/>'}, start=3), name="b.docx"), "3. x\n3.3 x\n4. x\n4.4 x")
+
+    def test_legal_numbers_many_letters_and_a_level_of_its_own(self):
+        abstract = self.abstract([("upperRoman", "Article %1."), ("decimalZero", "%1.%2"), ("upperLetter", "%3")], {1: "<w:isLgl/>"})
+        nums = '<w:num w:numId="1"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="2"><w:lvl w:ilvl="2"><w:start w:val="26"/><w:numFmt w:val="upperLetter"/><w:lvlText w:val="%3:"/></w:lvl></w:lvlOverride></w:num>'
+        a = self.at
+        self.assertEqual(self.doc([(a(0), "x")] * 4 + [(a(1), "x"), (a(2), "x"), (a(2), "x"), (a(2), "x")], abstract, nums), "Article I. x\nArticle II. x\nArticle III. x\nArticle IV. x\n4.01 x\nZ: x\nAA: x\nBB: x")
+
+    def test_no_number_rather_than_a_wrong_one(self):
+        note = "\n[some numbers of clauses or lists are left out: they can't be told for certain]"
+        a = self.at
+        self.assertEqual(self.doc([(a(1), "x"), (a(0), "y"), (a(1), "z")]), "x\ny\nz" + note)
+        self.assertEqual(self.doc([(a(0), "x"), (a(2), "x"), (a(1), "x"), (a(0), "x"), (a(1), "x")], name="e.docx"), "1. x\n(a) x\nx\n2. x\n2.1 x" + note)
+        self.assertEqual(self.doc([(a(0), "x")], self.abstract([("chineseCounting", "%1.")]), name="b.docx"), "x" + note)
+        self.assertEqual(self.doc([(a(0, 9), "x")], name="c.docx"), "x")
+        self.assertEqual(self.doc([(a(0), "x"), (a("z"), "y")], self.abstract(start="z", more={0: '<w:lvlRestart w:val="-"/>'}), name="d.docx"), "0. x\ny")
+
+    def test_deleted_and_changed_paragraphs(self):
+        a = self.at
+        gone = a(0) + '<w:rPr><w:del w:id="1" w:author="Bo"/></w:rPr>'
+        was = a(0) + '<w:pPrChange w:id="2"><w:pPr>' + a(1) + "</w:pPr></w:pPrChange>"
+        self.assertEqual(self.doc([(a(0), "x"), (gone, ""), (was, "y")]), "1. x\n2. y")
+
+    def test_in_a_table(self):
+        self.assertEqual(self.doc(f"<w:tbl><w:tr><w:tc><w:p><w:pPr>{self.at(0)}</w:pPr><w:t>Rate</w:t></w:p></w:tc><w:tc><w:p><w:t>845</w:t></w:p></w:tc></w:tr></w:tbl>"), "1. Rate | 845")
+
+
 class Slides(Case):
     def test_slides_in_order_with_their_notes(self):
         p = "<a:p><a:r><a:t>{}</a:t></a:r></a:p>".format

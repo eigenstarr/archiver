@@ -10,7 +10,7 @@ compatibility: Python 3.11+. pdftotext (Poppler) to read PDFs.
 
 `folders find` searches every index line and the text inside text, Word, Excel, PowerPoint, PDF and email files, and prints one line per match. That costs far less than opening files one by one, and a plain text search can't see inside most of these at all.
 
-1. **Search**, with the subject and what you want to know: `folders find acme rate`. Files that match more of your words come first, copies are left out, and matching Subjects from the top index are shown above them. If the first search misses, try the word the document would use: "carry over" for unused holiday, "break" for leaving a lease early.
+1. **Search**, with the subject and what you want to know: `folders find acme rate`. Files that match more of your words come first, copies are left out, and matching Subjects from the top index are shown above them. If the first search misses, try the word the document would use: "carry over" for unused holiday, "break" for leaving a lease early. Dates and times from Excel files are written 2026-03-01 and 14:30.
 2. **Spot everything that could decide the answer** before you open anything. The signed original is rarely the whole story. A later letter, amendment or email often changes it, may sit in a different folder, and may have a name that says nothing.
 3. **Open those files, and only those**, in one step: `folders read "a.pdf" "b.docx"` prints their text. The end of a document shows whether it was signed.
 4. **Look at the scans and attachments it lists as not searchable** if one could matter, judging by name, folder and date. Charts and pictures inside Office files are missed without a warning, so look yourself if a report should hold a figure and its text doesn't.
