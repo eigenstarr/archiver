@@ -17,16 +17,18 @@ what a person decides differently into overruled.json in the results folder and 
 
 It goes for that answer whichever version gave it, and the page lists it.
 
-"--fill TEMPLATE PAGE" also writes PAGE, with every {{name}} in TEMPLATE replaced. "--names" lists the names.
+"--fill TEMPLATE PAGE" also writes PAGE, with every {{name}} in TEMPLATE replaced. "--names" lists the names. "--texts
+FILE" adds what a person writes, as JSON: {"DATE": "27 December 2026"}. A note after a colon in {{DATE: when}} is ignored.
 
-Tokens are the largest context plus everything written, minus the idle session. Every question counts the same: its
-sessions are averaged first, then the questions. The range beside a change comes from a bootstrap: draw as many
-questions as there were, with replacement, 10,000 times, and keep the middle 95% of the changes. It says how much
+Tokens are the largest context plus everything written, minus the idle session. They are not what is billed; the cost is.
+The sessions of a question are averaged first, then the questions. A change compares the two means. The range beside a change comes from a bootstrap: draw as many
+questions as there were, with replacement, 10,000 times, and keep the middle 95% of the changes. It is made the same way for tokens, cost and right answers. It says how much
 the result hangs on which questions were asked. It says nothing about other folders, other models or other people's
 questions, and with only ten questions it is, if anything, too narrow.
 """
 import argparse
 import collections
+import functools
 import json
 import pathlib
 import random
@@ -77,16 +79,23 @@ def add_runs(a, note):
     verdicts = {(v["folder"], v["id"], v["answer"]): v for v in (json.loads(verdicts.read_text("utf-8")) if verdicts.exists() else [])}
     out = a.to / f"{a.folder}-{a.model}.jsonl"
     rows = {(r["version"], r["id"], r["rep"]): r for r in (lines(out) if out.exists() else [])}
-    for r in (r for f in a.runs for r in lines(f)):
+    new, failed = [r for f in a.runs for r in lines(f)], collections.defaultdict(list)
+    for r in new:
+        if "error" in r:
+            failed[r["version"], r["id"], r["rep"]] += r.get("failed") or [r["error"]]
+    for r in sorted(new, key=lambda r: "error" not in r):  # so a run that worked replaces a failed one, in whatever order they come
         k = r["version"], r["id"], r["rep"]
         if "error" in r and "error" not in rows.get(k, r):
-            continue  # a failed try never replaces a run that worked
+            continue
         rows[k] = r | note | (dict(idle=a.idle) if a.idle else {})
         if "idle" not in rows[k] and "error" not in r:
             sys.exit("These rows don't say what an idle session uses. run.py printed it: --idle TOKENS")
         v = verdicts.get((a.folder, r["id"], r.get("answer")))
         if v and v["right"] != r["right"]:
             rows[k] |= dict(right=v["right"], overruled=v["why"])
+    for k, errors in failed.items():  # a failed try is never forgotten
+        had = [] if "error" in rows[k] else rows[k].get("failed", [])
+        rows[k]["failed"] = had if had[-len(errors):] == errors else had + errors
     out.write_text("".join(json.dumps(rows[k], ensure_ascii=False) + "\n" for k in sorted(rows, key=str)), "utf-8", newline="\n")
     print(f"{out}: {len(rows)} runs, {sum('error' in r for r in rows.values())} of them failed")
 
@@ -129,10 +138,20 @@ def change(ps):
     return sum(a for _, a in ps) / sum(b for b, _ in ps) - 1
 
 
-def spread(folders, draws=DRAWS):
+def gain(ps):
+    """.07 means that 7 more of 100 answers are right."""
+    return st.mean(a for _, a in ps) - st.mean(b for b, _ in ps)
+
+
+def spread(folders, draws=DRAWS, how=change):
     """The middle 95% of the change when the questions are drawn again. With several folders each counts the same."""
+    return drawn(tuple(map(tuple, folders)), draws, how)
+
+
+@functools.cache
+def drawn(folders, draws, how):
     rnd = random.Random(1)  # so that the same runs always give the same range
-    got = sorted(st.mean(change(rnd.choices(ps, k=len(ps))) for ps in folders) for _ in range(draws))
+    got = sorted(st.mean(how(rnd.choices(ps, k=len(ps))) for ps in folders) for _ in range(draws))
     return got[round(.025 * (draws - 1))], got[round(.975 * (draws - 1))]
 
 
@@ -143,8 +162,12 @@ def percent(x):
     return f"{p:+d}%" if p else "0%"
 
 
-def both_ends(ends):
-    return " to ".join(percent(x) for x in ends)
+def points(x):
+    return percent(x).rstrip("%")
+
+
+def both_ends(ends, say=percent):
+    return " to ".join(say(x) for x in ends)
 
 
 def dollars(x):
@@ -177,7 +200,7 @@ def numbers(rows, folder, model, version):
         out |= dict(indexing=f"{st.mean(r['indexing'] for r in runs):.0f}", unread=f"{max(len(r.get('unread', [])) for r in runs)}")
     ps = pairs(messy, runs, tokens)
     if version != "messy" and ps:
-        out |= dict(change=percent(change(ps)), range=both_ends(spread([ps])), cheaper=f"{sum(a < b for b, a in ps)} of {len(ps)}", costchange=percent(change(pairs(messy, runs, cost))))
+        out |= dict(change=percent(change(ps)), range=both_ends(spread([ps])), cheaper=f"{sum(a < b for b, a in ps)} of {len(ps)}", costchange=percent(change(pairs(messy, runs, cost))), costrange=both_ends(spread([pairs(messy, runs, cost)])))
     return out
 
 
@@ -190,23 +213,26 @@ def main_table(rows, folder, model):
     return table(["", "Right", "Tokens, mean", "Tokens, median", "Tokens against messy", "Fewer tokens than messy on", "Cost", "Cost against messy"], body)
 
 
+MEASURES = {"tokens": (tokens, change, percent), "cost": (cost, change, percent), "right": (lambda r: float(r["right"]), gain, points)}
+
+
 def comparisons(rows, model):
-    """[(what, folder, change, range)], for each folder and for both together. Each folder counts the same there."""
+    """[((before, after), folder, {measure: (change, its range)})], as text. For both folders together each counts the same."""
     out = []
-    for before, after in (("messy", "listed"), ("messy", "mapped"), ("messy", "refreshed"), ("messy", "xerj"), ("xerj", "refreshed")):
-        found = {}
-        for f in present(rows, "folder", FOLDERS):
-            ps = pairs(pick(rows, f, model, before), pick(rows, f, model, after), tokens)
-            if ps:
-                found[f] = ps
-        groups = [([f], [ps]) for f, ps in found.items()] + ([(list(found), list(found.values()))] if len(found) > 1 else [])
-        out += [((before, after), fs[0] if len(fs) == 1 else "both", st.mean(map(change, g)), spread(g)) for fs, g in groups]
+    for before, after in (("messy", "listed"), ("messy", "mapped"), ("messy", "refreshed"), ("messy", "xerj"), ("xerj", "refreshed"), ("xerj", "mapped")):
+        found = [f for f in present(rows, "folder", FOLDERS) if pairs(pick(rows, f, model, before), pick(rows, f, model, after), tokens)]
+        for fs in [[f] for f in found] + ([found] if len(found) > 1 else []):
+            got = {}
+            for k, (measure, how, say) in MEASURES.items():
+                ps = [pairs(pick(rows, f, model, before), pick(rows, f, model, after), measure) for f in fs]
+                got[k] = say(st.mean(map(how, ps))), both_ends(spread(ps, how=how), say)
+            out.append(((before, after), fs[0] if len(fs) == 1 else "both", got))
     return out
 
 
 def range_table(rows, model):
-    return table(["Tokens", "Against", "Folder", "Change", "95% range"],
-                 [[VERSIONS[a], VERSIONS[b], FOLDERS.get(f, "Both, counting the same" if f == "both" else f), percent(x), both_ends(ends)] for (b, a), f, x, ends in comparisons(rows, model)])
+    return table(["", "Against", "Folder", "Tokens", "Cost", "Right answers, in 100"],
+                 [[VERSIONS[a], VERSIONS[b], FOLDERS.get(f, "Both, counting the same" if f == "both" else f), *(f"{x} ({ends})" for x, ends in got.values())] for (b, a), f, got in comparisons(rows, model)])
 
 
 def asked(folder):
@@ -265,14 +291,20 @@ def build_table(builds):
     return table(["", "", "Tokens", "Cost", "Time", "Original files changed"], body)
 
 
-def payback(rows, build):
-    """After how many questions mapping and one refresh are earned back, with the model that did the mapping."""
-    ps = pairs(pick(rows, build["folder"], build["model"], "messy"), pick(rows, build["folder"], build["model"], "refreshed"), cost)
+def payback(rows, build, model, version):
+    """After how many questions the map is earned back. Whoever refreshes it has paid for that too."""
+    ps = pairs(pick(rows, build["folder"], model, "messy"), pick(rows, build["folder"], model, version), cost)
     if not ps:
         return None
-    saved = -st.mean(a - b for b, a in ps)
-    spent = sum(build[k]["cost"] for k in ("map", "refresh") if k in build)
-    return f"{-(-spent // saved):.0f}" if saved > 0 else "never"
+    saved = st.mean(b for b, _ in ps) - st.mean(a for _, a in ps)
+    spent = sum(build[k]["cost"] for k in (("map", "refresh") if version == "refreshed" else ("map",)) if k in build)
+    return f"{-(-spent // saved):,.0f} questions" if saved > 0 else "never"
+
+
+def payback_table(rows, builds):
+    body = [[FOLDERS.get(b["folder"], b["folder"]), what, *(payback(rows, b, m, v) or "not measured" for m in MODELS)] for b in builds
+            for v, what in (("mapped", "Map, then leave it for seven weeks"), ("refreshed", "Map, and refresh once")) if any(payback(rows, b, m, v) for m in MODELS)]
+    return table(["Paid back after", "", *MODELS.values()], body)
 
 
 def gaps(rows):
@@ -307,10 +339,11 @@ def everything(rows, builds):
     out = {}
     for m in present(rows, "model", MODELS):
         out[f"{m}.ranges"] = range_table(rows, m)
-        for (before, after), f, x, ends in comparisons(rows, m):
+        for (before, after), f, got in comparisons(rows, m):
             if f == "both" or before != "messy":
                 key = f"{f}.{m}.{after}" + ("" if before == "messy" else f".against.{before}")
-                out |= {f"{key}.change": percent(x), f"{key}.range": both_ends(ends)}
+                for k, short in (("tokens", ""), ("cost", "cost"), ("right", "right")):
+                    out |= {f"{key}.{short}change": got[k][0], f"{key}.{short}range": got[k][1]}
         for f in present(rows, "folder", FOLDERS):
             out |= {f"{f}.{m}.table": main_table(rows, f, m), f"{f}.{m}.wrong": wrong_table(rows, f, m), f"{f}.{m}.wronglist": wrong_list(rows, f, m)}
             for v in present(rows, "version", VERSIONS):
@@ -319,10 +352,7 @@ def everything(rows, builds):
         out[f"{f}.{m}.idle"] = " or ".join(f"{n:,}" for n in sorted({r["idle"] for r in rows if (r["folder"], r["model"]) == (f, m)}))
     out |= {"overruled": overruled_list(rows) or "No verdict was changed.", "tries": tries(rows), "commit": ", ".join(sorted({r["commit"] for r in rows if r.get("commit")}))}
     if builds:
-        out["build"] = build_table(builds)
-    for b in builds:
-        if payback(rows, b):
-            out[f"{b['folder']}.payback"] = payback(rows, b)
+        out |= {"build": build_table(builds), "payback": payback_table(rows, builds)}
     return {k: v for k, v in out.items() if v}
 
 
@@ -330,9 +360,10 @@ def fill(text, names):
     """(the text with its {{names}} replaced, the names that nothing is known about)."""
     left = []
     def put(m):
-        if m[1] not in names:
-            left.append(m[1])
-        return names.get(m[1], m[0])
+        key = m[1].split(":")[0]
+        if key not in names:
+            left.append(key)
+        return names.get(key, m[0])
     return re.sub(r"\{\{([^{}]+)\}\}", put, text), list(dict.fromkeys(left))
 
 
@@ -349,8 +380,7 @@ def show(rows, builds):
         print(f"\n## Verdicts changed by hand\n\n{overruled_list(rows)}")
     if builds:
         print(f"\n## What a map costs\n\n{build_table(builds)}\n")
-        for b in builds:
-            print(f"{FOLDERS.get(b['folder'], b['folder'])}: mapping and one refresh are earned back after this many questions: {payback(rows, b) or 'not known yet'}")
+        print(payback_table(rows, builds))
 
 
 def main(argv=None):
@@ -361,13 +391,13 @@ def main(argv=None):
         ap.add_argument("--folder", required=True), ap.add_argument("--model", required=True, help="larger or smaller; this replaces the model's name in the rows")
         ap.add_argument("--idle", type=int, help="tokens of a session that does nothing, if the rows don't say"), ap.add_argument("--build", type=pathlib.Path, help="build.json, written by prepare.py")
         return add(ap.parse_intermixed_args(argv[1:]))
-    ap.add_argument("results", type=pathlib.Path), ap.add_argument("--fill", nargs=2, type=pathlib.Path, metavar=("TEMPLATE", "PAGE")), ap.add_argument("--names", action="store_true"), ap.add_argument("--judge", action="store_true")
+    ap.add_argument("results", type=pathlib.Path), ap.add_argument("--fill", nargs=2, type=pathlib.Path, metavar=("TEMPLATE", "PAGE")), ap.add_argument("--texts", type=pathlib.Path), ap.add_argument("--names", action="store_true"), ap.add_argument("--judge", action="store_true")
     a = ap.parse_args(argv)
     rows, builds = load(a.results)
     if a.judge:
         return judge(rows)
     if a.names or a.fill:
-        names = everything(rows, builds)
+        names = everything(rows, builds) | (json.loads(a.texts.read_text("utf-8")) if a.texts else {})
     if a.names:
         for k, v in names.items():
             print(f"{k}: {v if chr(10) not in v else 'a table or list'}")

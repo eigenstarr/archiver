@@ -104,13 +104,13 @@ def main():
     a.out.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="charts-") as tmp:
         tmp, pictures = pathlib.Path(tmp), []
-        for file, model, what, title in (("results", "larger", "tokens", "Tokens read per question, larger model"), ("answers", "smaller", "right", "Right answers from a smaller model")):
+        for file, model, what, title in (("results", "larger", "tokens", "Tokens per question, larger model"), ("answers", "smaller", "right", "Right answers from a smaller model")):
             halves = [h for h in (half(rows, f, model, what) for f in report.present(rows, "folder", report.FOLDERS)) if any(r["text"] for r in h["rows"])]
             if not halves:
                 continue
             runs = [r for r in rows if r["model"] == model and "error" not in r]
             questions, reps = len({r["id"] for r in runs}) // len({r["folder"] for r in runs}), len({r["rep"] for r in runs})
-            note = f"{questions} questions per folder, each asked {reps} times" + (". Fewer is better" if what == "tokens" else "")
+            note = f"{questions} questions per folder, each asked {reps} times" + (". Fewer is better" if what == "tokens" else ". A gap of 2 can be chance")
             data = dict(title=title, note=note, halves=halves, most=max(r["value"] for h in halves for r in h["rows"] if r["text"]) if what == "tokens" else 1)
             page = tmp / f"{file}.html"
             page.write_text(PAGE.replace("/*FONTS*/", make_clip.fonts(a.fonts)).replace("/*DATA*/", json.dumps(data).replace("<", "\\u003c")), "utf-8")

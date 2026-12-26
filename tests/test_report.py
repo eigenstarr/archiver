@@ -46,8 +46,9 @@ class Counting(Case):
 
     def test_payback(self):
         build = dict(folder="company", model="larger", idle=100, map=dict(cost=.3), refresh=dict(cost=.2))
-        self.assertEqual(report.payback(two("messy", 9, 9, cost=.10) + two("refreshed", 9, 9, cost=.06), build), "13")
-        self.assertEqual(report.payback(two("messy", 9, 9, cost=.05) + two("refreshed", 9, 9, cost=.06), build), "never")
+        rows = two("messy", 9, 9, cost=.10) + two("refreshed", 9, 9, cost=.06) + two("mapped", 9, 9, cost=.06) + two("messy", 9, 9, cost=.05, model="smaller") + two("refreshed", 9, 9, cost=.06, model="smaller")
+        self.assertEqual(report.payback_table(rows, [build]).splitlines()[2:],
+                         ["| Company folder | Map, then leave it for seven weeks | 8 questions | not measured |", "| Company folder | Map, and refresh once | 13 questions | never |"])
 
 
 class Range(Case):
@@ -62,8 +63,12 @@ class Range(Case):
 
     def test_two_folders_count_the_same_whatever_their_size(self):
         rows = two("messy", 100, 100) + two("refreshed", 50, 50) + two("messy", 9000, 9000, folder="household") + two("refreshed", 9000, 9000, folder="household")
-        got = {f: x for (b, a), f, x, _ in report.comparisons(rows, "larger")}
-        self.assertEqual(got, {"company": -.5, "household": 0, "both": -.25})
+        got = {f: x["tokens"][0] for _, f, x in report.comparisons(rows, "larger")}
+        self.assertEqual(got, {"company": "-50%", "household": "0%", "both": "-25%"})
+
+    def test_right_answers_have_a_range_too(self):
+        rows = [row(v, q, 9, right=ok) for v, oks in (("messy", (1, 0, 1, 1)), ("refreshed", (1, 1, 1, 1))) for q, ok in zip("abcd", oks)]
+        self.assertEqual(report.comparisons(rows, "larger")[0][2]["right"], ("+25", "0 to +75"))
 
 
 class Said(Case):
@@ -80,7 +85,7 @@ class Said(Case):
         self.assertIn("| xerj |", report.main_table(two("xerj", 9, 9, ranking="words and meaning", told=False), "company", "larger"))
 
     def test_fill_leaves_what_it_does_not_know(self):
-        self.assertEqual(report.fill("{{a}} {{b}} {{b}}", {"a": "1"}), ("1 {{b}} {{b}}", ["b"]))
+        self.assertEqual(report.fill("{{a: a note}} {{b}} {{b: too}}", {"a": "1"}), ("1 {{b}} {{b: too}}", ["b"]))
 
 
 class Kept(Case):
@@ -97,9 +102,10 @@ class Kept(Case):
         build = self.root / "build.json"
         build.write_text(json.dumps({k: dict(context=900, output=100, cost=.2, seconds=60, damaged=[], text="long", steps=[]) for k in ("map", "refresh")}), "utf-8")
         self.run_report(*add, "--build", build)
-        # A failed try later on changes nothing, and adding twice doesn't double anything
+        # A failed try later on is kept, but changes nothing else, and adding twice doesn't double anything
         raw.write_text(json.dumps(dict(version="messy", id="a", rep=0, error="time out")) + "\n", "utf-8")
-        self.run_report(*add)
+        self.run_report(*add), self.run_report(*add)
+        self.assertIn("Tries that ended in an error: Company folder, larger model, Messy folder: 1.", self.run_report(to))
         kept = (to / "company-larger.jsonl").read_text("utf-8")
         self.assertEqual(len(kept.splitlines()), 4)
         self.assertNotIn("brand-7", kept)
@@ -121,10 +127,12 @@ class Kept(Case):
         self.assertEqual(said.count("1 of 2 right, where the script had counted 2."), 2)
         self.assertIn('a: "42" Now wrong: an old figure', said)
         template = self.root / "template.md"
-        template.write_text("{{company.larger.refreshed.change}} {{company.payback}}\n{{company.larger.table}}\n{{build}} {{later}}", "utf-8")
-        said = self.run_report(to, "--fill", template, page)
+        template.write_text("{{company.larger.refreshed.change}} {{WHO}}\n{{company.larger.table}}\n{{build}} {{later}}", "utf-8")
+        texts = self.root / "texts.json"
+        texts.write_text('{"WHO": "somebody"}', "utf-8")
+        said = self.run_report(to, "--fill", template, page, "--texts", texts)
         self.assertIn("Still to fill in: later", said)
-        self.assertTrue(page.read_text("utf-8").startswith("-50% never\n|  | Right |"))
+        self.assertTrue(page.read_text("utf-8").startswith("-50% somebody\n|  | Right |"))
         self.assertIn("| Company folder | Map it with an agent | 900 | $0.20 | 1.0 minutes | none |", page.read_text("utf-8"))
 
 
