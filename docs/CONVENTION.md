@@ -16,8 +16,10 @@ Company/
 ├── agent/                the agent's own things
 │   ├── notes/            what it has learned, one file per subject
 │   └── work/             one folder per task
-└── .archiver/       the script's records
+└── .archiver/            the script's records
 ```
+
+The `agent/` folders are made when an agent first needs them.
 
 ## 1. An index in every folder
 
@@ -41,7 +43,7 @@ The first line was written by an agent that read the contract. The second was ma
 - **Say when to look again.** `(check after 2027-09-30)` is reported once the date passes.
 - **Doubt shows.** When a file's content changes, its line gets `(changed since described)` until someone reads it again.
 
-A comment in each index, `<!-- archiver: this list keeps itself up to date. Edited lines are kept. -->`, marks the part the script looks after. If you reword a line there, your wording stays. Sections other than Folders and Files are yours, and the script never rewrites them. The top index usually has a `# Subjects` section for things spread over several folders.
+A comment in each index, `<!-- archiver: this list keeps itself up to date. Edited lines are kept. -->`, marks the part the script looks after. If you reword a line there, your wording stays. Sections other than Folders, Files and Not here yet are yours. The script never rewrites them, but it moves them above its own part. The top index usually has a `# Subjects` section for things spread over several folders.
 
 ## 2. A header on every file an agent makes
 
@@ -55,11 +57,11 @@ sources:
 ---
 ```
 
-The title and description become the file's line in the index, so they are written once. Only `type` is required by the format. Word files, PDFs and spreadsheets can't carry the block, so their line is set with `folders describe`.
+The title and description become the file's line in the index, so they are written once. Only `type` is required by the format. Word files, PDFs, spreadsheets and slides can't carry the block, so their line is set with `folders describe`.
 
 ## 3. Your files stay put
 
-Nothing you made is renamed, moved or edited. In our tests, reorganizing everything saved less than adding indexes, and it breaks every link and habit people have. Agents get their own place, `agent/`, and leave the rest alone unless you ask.
+Nothing you made is renamed, moved or edited. In our [first small test](FINDINGS.md), reorganizing everything saved less than adding maps. It also breaks the links and habits people have. Agents get their own place, `agent/`, and leave the rest alone unless you ask.
 
 ## 4. The map is allowed to be unfinished
 
@@ -67,11 +69,12 @@ Only files that are easy to get wrong are read and described up front: several v
 
 ## Good to know
 
-- `.archiver/` in the top folder holds the first few lines of every file, packed. If some subfolders are closed to other people, the records are closed to them too, and only someone who can open everything can run the script. It is simpler to set up private areas separately: a folder with its own setup is listed by the one above it, but not entered.
+- `.archiver/` in the top folder holds the first few lines of each file, packed. If some subfolders are closed to other people, the records are closed to them too, and only someone who can open everything can run the script. It is simpler to set up private areas separately: a folder with its own setup is listed by the one above it, but not entered.
 - An `index.md` that somebody else wrote is left alone, and the script says so.
 - A file is listed by name only, without its first words, if it looks like it holds a password or key, or if more people can open the folder than the file.
 - A line about a file that isn't there moves to a section called `Not here yet`. It goes back to its place when the file arrives. This happens when a sync service delivers the index first.
 - In a git repository, each `index.md` is committed like any other file. Look through them before you publish the folder. The script's records are left out.
-- Apps, disk images, photo libraries, code repositories and the like are listed as one thing and never written into.
+- Apps, disk images, photo libraries, `node_modules` and the like are listed as one thing and never written into. A folder with source code is not one of them: it gets indexes like any other.
 - If you type a second line about a file that already has one, yours is kept above the list.
+- What the script can't read, such as scans, is listed as `not read` until someone describes it. Charts and pictures inside Office files are missed without a warning.
 - `folders undo` takes out what the script added. Sections that you or an agent wrote are kept. `folders undo --all` takes those out too.
