@@ -1,8 +1,11 @@
 {
-  "description": "In a folder that has been set up, bring the indexes up to date and tell Claude what changed. Does nothing anywhere else.",
+  "description": "In a folder that has been set up, bring the indexes up to date and tell Claude and its subagents how to find files. Does nothing anywhere else.",
   "hooks": {
     "SessionStart": [
-      { "matcher": "startup|resume|clear", "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/session_start.py\"", "timeout": 20 } ] }
+      { "matcher": "startup|resume|clear|compact|fork", "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/note.py\" SessionStart || python \"${CLAUDE_PLUGIN_ROOT}/hooks/note.py\" SessionStart", "timeout": 20 } ] }
+    ],
+    "SubagentStart": [
+      { "hooks": [ { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/note.py\" SubagentStart || python \"${CLAUDE_PLUGIN_ROOT}/hooks/note.py\" SubagentStart", "timeout": 20 } ] }
     ]
   }
 }

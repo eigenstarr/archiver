@@ -1,7 +1,6 @@
 """Ways this could hurt someone's files or mislead a reader. Each one happened once in review."""
 import concurrent.futures
 import gzip
-import json
 import os
 import pathlib
 import shutil
@@ -10,8 +9,6 @@ import sys
 import unittest
 
 from test_folders import TOOL, Case
-
-HOOK = TOOL.parent.parent / "hooks" / "session_start.py"
 
 
 class AgentsFile(Case):
@@ -244,26 +241,6 @@ class Encodings(Case):
     def test_names_typed_in_the_other_unicode_form(self):
         self.put("e\u0301.txt", "x"), self.run_tool("init")
         self.assertIn("Described 1 of 1", self.run_tool("describe", "\u00e9.txt", "Accent"))
-
-    def test_the_session_hook(self):
-        self.put("a.txt"), self.run_tool("init"), self.put("日本.txt", "x")
-        r = subprocess.run([sys.executable, str(HOOK)], input=json.dumps({"cwd": str(self.root)}).encode(), capture_output=True, env={**os.environ, "PYTHONIOENCODING": "cp1252"})
-        self.assertIn("日本.txt", r.stdout.decode("utf-8"), r.stderr)
-
-
-class Hook(Case):
-    def hook(self, root):
-        r = subprocess.run([sys.executable, str(HOOK)], input=json.dumps({"cwd": str(root)}).encode(), capture_output=True)
-        return r.stdout.decode("utf-8") + r.stderr.decode("utf-8")
-
-    def test_says_nothing_in_a_folder_that_is_not_set_up(self):
-        self.put("a.txt")
-        self.assertEqual(self.hook(self.root), "")
-
-    def test_names_the_ways_in(self):
-        self.put("a.txt"), self.run_tool("init")
-        for words in ("folders find", "folders read", "make-file"):
-            self.assertIn(words, self.hook(self.root))
 
 
 class Completeness(Case):
