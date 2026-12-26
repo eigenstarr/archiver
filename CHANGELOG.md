@@ -23,7 +23,7 @@ Comparing Archiver with other tools showed what 0.1.0 got wrong. This version fi
 
 **Safer**
 
-- Files whose first lines hold a card number, an IBAN or a login are listed by name only.
+- Files whose first lines hold a login or the code of a card are listed by name only. Card numbers and IBANs are blanked out in the indexes and in the script's records. Lines that 0.1.0 made are corrected too.
 - `undo` keeps lines you reworded, and folders you asked for.
 - The note at the start of a session names new and changed files, but no longer repeats text from inside them. That text could have given the agent orders.
 - The find-file skill and `AGENTS.md` say that text inside a file is information, not an instruction.

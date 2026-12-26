@@ -9,7 +9,7 @@ index.md files, a section in AGENTS.md, and its own records in .archiver/.
   folders read FILES                       print the text of files of the same kinds
   folders update                           bring every index up to date; prints what changed
   folders check                            the same report, writing nothing
-  folders describe FILE "title" ["note"]   say what a file is (or pipe lines: FILE | title | note)
+  folders describe FILE "title" ["note"]   say what a file is (or pipe lines: FILE | title | note); without a title, its own header says it
   folders new FOLDER "what belongs here"   make a folder with its index
   folders undo [--all]                     remove what this tool added
 """
@@ -764,16 +764,23 @@ def secret(text):
     text = text.replace(" | ", ": ")  # two cells can be a name and its secret
     if SECRET_HINT.search(text) or SECRET_TEXT.search(text):
         return "may hold a password or key"
-    if CARD_CODE.search(text):
+    if CARD_CODE.search(text) or CARD.search(text) and re.search(rf"(?ix)\b{LOGIN}\b", text):
         return "listed by name only"
-    for m in CARD.finditer(text):
+
+
+def blank(text):
+    """A text without the numbers of bank accounts and cards. Ordinary invoices have them, so the rest of the text stays."""
+    def card(m):
         fits = adds_up(re.sub(r"\D", "", m[0]))
-        if fits and CARD_WORD.search(text) or m[1] and (fits or not NUMBERED.search(text[:m.start()])):
-            return "listed by name only"
-    for m in IBAN.finditer(text):
-        s = re.sub(r"\s", "", re.sub(r"(?:\s[A-Z]+)+$", "", m[0]))
-        if re.search(r"(?i)\biban\W*$", text[:m.start()]) or int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1:
-            return "listed by name only"
+        return "…" if fits and CARD_WORD.search(text) or m[1] and (fits or not NUMBERED.search(text[:m.start()])) else m[0]
+
+    def iban(m):
+        rest = re.search(r"(?:\s[A-Z]+)*$", m[0])[0]  # the next words, such as BIC
+        s = re.sub(r"\s", "", m[0][:len(m[0]) - len(rest)])
+        named = re.search(r"(?i)\biban\W*$", text[:m.start()])
+        return ("…" if named else "IBAN …") + rest if named or int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1 else m[0]
+
+    return CARD.sub(card, IBAN.sub(iban, text))
 
 
 # ---------------------------------------------------------------- the folder
@@ -802,6 +809,12 @@ def cut(s):
 
 def shown(path):
     return f'"{cut(clean(path))}"'
+
+
+def giveaway(e):
+    """Whether our records of a file hold what they should not. Those of 0.1.0 can."""
+    s = "\n".join([*e.get("head", []), e.get("shown") or "", *([e.get("title") or "", e.get("note") or ""] if e.get("by") == "header" else [])])
+    return bool(secret(s)) or blank(s) != s
 
 
 def plainly(path):
@@ -1151,6 +1164,9 @@ class Folder:
         old, now, lost = self.state["files"], {}, self.state["gone"]
         new, changed, moved, unread = [], [], [], []
         last = self.state.get("ran", 0)
+        for e in lost.values() if self.stale else ():
+            for k in ("head", "shown", "was"):
+                e.pop(k, None)
         for path, full in self.files.items():
             e = old.get(path)
             try:
@@ -1158,15 +1174,16 @@ class Folder:
                 if not stat.S_ISREG(st.st_mode):
                     continue
                 stamp = [st.st_size, st.st_mtime_ns, st.st_ctime_ns]
-                again = self.stale and (os.path.splitext(path)[1].lower() in AGAIN or e and bool(secret("\n".join(e.get("head", [])))))
+                again = self.stale and (os.path.splitext(path)[1].lower() in AGAIN or e and giveaway(e))
                 # A file touched within seconds of our last look may have changed right after it.
                 if e and not again and e.get("stamp") == stamp and st.st_mtime_ns < last - 2_000_000_000 and self.closed(full, st) == (e.get("private") == "private"):
                     now[path] = e
                     continue
                 h = digest(full, st)
                 lines = head(full) if not online(st) else []
-                top = header(full) if path.lower().endswith(".md") and not online(st) else {}
+                top = {k: blank(v) for k, v in header(full).items()} if path.lower().endswith(".md") and not online(st) else {}
                 hide = self.private(full, st, lines)
+                lines = [x for x in blank("\n".join(lines)).split("\n") if x]
                 if hide:  # a header is written to be listed, unless it gives the secret away itself
                     lines, top = [], {} if hide == "private" or any(SECRET_TEXT.search(x) or secret(x) and not SECRET_HINT.search(x) for x in top.values()) else top
             except Exception:
@@ -1188,11 +1205,11 @@ class Folder:
                 if again or hide != e.get("private"):  # we read it better now, or its permissions changed
                     e.update(head=lines, private=hide)
                     e.pop("shown", None), e.pop("was", None)
-                    if hide and e.get("by") == "header":
-                        e.update(title="", note="")
+                    if e.get("by") == "header":
+                        e.update(title=top.get("title") or pathlib.Path(path).stem, note=top.get("description", "")) if top else e.update(title="", note="")
                 now[path] = e
                 continue
-            now[path] = {"hash": h, "stamp": stamp, "head": lines, **({"private": hide} if hide else {k: e[k] for k in ("shown",) if e and k in e})}
+            now[path] = {"hash": h, "stamp": stamp, "head": lines, **({"private": hide} if hide else {"shown": e["shown"]} if e and e.get("shown") and not giveaway(e) else {})}
             if e and e.get("by") in {"agent", "hand"}:
                 now[path].update({k: e[k] for k in ("title", "note", "at", "by") if k in e})
             elif top.get("title") or top.get("description"):
@@ -1764,14 +1781,16 @@ def cmd_describe(a):
         find = places(root, [*f.state["files"], *f.dirs[1:], *f.others])
         for file, title, note in rows:
             path = find(file)
+            e = f.state["files"].get(path, {})
+            if not title and e.get("by") == "header" and e.get("title"):
+                title, note = e["title"], e["note"]
             if path is None or not title:
                 print(f"No title for {file}" if path else f"No such file: {file}")
                 continue
             good += 1
             touched.add(parent(path))
             if path in f.state["files"]:
-                e = f.state["files"][path]
-                e.update(title=title, note=note, at=e["hash"], by="agent")
+                e.update(title=title, note=note, at=e["hash"], by=e["by"] if (title, note) == (e.get("title"), e.get("note")) and e.get("by") == "header" else "agent")
                 f.state["news"] = {k: [x for x in v if path != (x[1] if k == "moved" else x)] for k, v in f.state["news"].items()}
             else:
                 f.state["folders"][path] = "; ".join(x for x in (title, note) if x)

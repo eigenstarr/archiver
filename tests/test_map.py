@@ -57,6 +57,18 @@ class NotLookedAtYet(Case):
         self.messy(), self.note(), self.run_tool("describe", stdin="new.txt | New\na.txt | A\ns/moved.txt | M\n")
         self.assertEqual(self.run_tool("update").strip(), "Gone:\n  c.txt")
 
+    def test_a_file_an_agent_makes_takes_nothing_else_off_the_list(self):
+        """What make-file does last."""
+        self.messy(), self.note(), self.put("s/call.md", "---\ntype: Note\ntitle: Call\ndescription: What was said.\n---\n")
+        self.assertIn("Described 1 of 1", self.run_tool("describe", "s/call.md"))
+        self.assertIn("* [Call](call.md) - What was said.", self.index("s"))
+        self.assertEqual(self.state()["files"]["s/call.md"]["by"], "header")
+        out = self.run_tool("update")
+        self.assertNotIn("call.md", out)
+        for name in ("new.txt", "a.txt", "s/moved.txt", "c.txt"):
+            self.assertIn(name, out)
+        self.assertIn("No title for d.txt", self.run_tool("describe", "d.txt", ok=False))
+
     def test_so_does_a_line_corrected_by_hand(self):
         self.messy(), self.note()
         f = self.root / "index.md"
@@ -172,8 +184,11 @@ class NotesThatNameAFile(Case):
 class PrivateThings(Case):
     KEEP = ["Netflix login\nmartin@example.com\nbluebadger7", "Login Netflix\nmartin@example.com\nbluebadger7", "Router\nUsername: martin\nbluebadger7", "Bank\nuser = martin, blue77", "Netflix login martin bluebadger7",
             "Login for the bank: martin / bluebadger", "login martin@example.com bluebadger", "Router login\nadmin\nbluebadger", "Zugangsdaten Portal\nMartin\nbluebadger", "Your login details\nMartin, bluebadger",
-            "Card for the house 4929 1234 5678 9012 exp 08/28 cvv 123", "Visa 4111 1111 1111 1111", "4111-1111-1111-1111 08/28", "Amex 3782 822463 10005", "credit card 4111111111111111", "House card\ncvv 123", "CVC: 123",
-            "Pay to DE89 3704 0044 0532 0130 00", "GB29NWBK60161331926819", "IBAN: DE12 3456 7890 1234 5678 90", "NL91 ABNA 0417 1643 00 BIC ABNANL2A"]
+            "Visa 4111 1111 1111 1111\nPassword: x", "Netflix login\n4111 1111 1111 1111\nbluebadger7", "Card for the house 4929 1234 5678 9012 exp 08/28 cvv 123", "House card\ncvv 123", "CVC: 123"]
+    BLANKED = {"Invoice 7\nPay to DE89 3704 0044 0532 0130 00": "Invoice 7; Pay to IBAN …", "Invoice GB29NWBK60161331926819": "Invoice IBAN …", "IBAN: DE12 3456 7890 1234 5678 90, thanks": "IBAN: …, thanks",
+               "NL91 ABNA 0417 1643 00 BIC ABNANL2A": "IBAN … BIC ABNANL2A", "Visa 4111 1111 1111 1111": "Visa …", "Bill 4\n4111-1111-1111-1111 08/28": "Bill 4; … 08/28", "Amex 3782 822463 10005": "Amex …", "credit card 4111111111111111": "credit card …",
+               "4929 1234 5678 9012 for the house": "… for the house"}
+    NUMBERS = "DE89|DE12|GB29|NL91|4111|3782|4929|1234 5678|ABNA 0417"
     FINE = ["Call +49 30 1234 5678 or 0049 1512 3456 7890", "Phone 4915 1234 5678", "Order 302-1234567-1234567", "Order no. 5123 4567 8901 2345", "Invoice 2026-0412-1234-5678", "Tracking 9400 1000 0000 0000 0000 00", "Tracking 1Z999AA10123456784",
             "Tracking number 4201 2345 6789 0123 4567 89", "IMEI 35-209900-176148-1", "Barcode 4006381333931", "Meter 4111111111111111", "Customer 4929123456", "Total 4,929,123,456,789,012.00", "User guide\nWH1000XM4 headphones", "User research\nMay 2026", "Users 40\nteams 5",
             "How to log in\nOpen the page", "Login page redesign\n2026-07-01\nProposal", "Last login: 2026-12-01", "Blogging in 2026\nplan7", "CVC 2026 annual meeting", "AB12 CDEF GHIJ KLMN OPQR", "Reference RF18 5390 0754 7034 1"]
@@ -187,6 +202,17 @@ class PrivateThings(Case):
                 self.assertRegex(self.index(), rf"\* \[k{i:02}\.txt, (may hold a password or key|listed by name only)\]")
         self.assertFalse(re.search("bluebadger|1234 5678|1111|0532|martin", self.index() + json.dumps(self.state())))
 
+    def test_only_the_number_of_a_card_or_an_account_is_left_out(self):
+        for i, text in enumerate(self.BLANKED):
+            self.put(f"b{i}.txt", text)
+        self.put("h.md", "---\ntitle: Pay DE89 3704 0044 0532 0130 00\ndescription: From 4111 1111 1111 1111\n---\n")
+        self.run_tool("init")
+        for i, want in enumerate(self.BLANKED.values()):
+            with self.subTest(want):
+                self.assertIn(f"* [{want}](b{i}.txt)", self.index())
+        self.assertIn("* [Pay IBAN …](h.md) - From …\n", self.index())
+        self.assertNotRegex(self.index() + json.dumps(self.state(), ensure_ascii=False), self.NUMBERS)
+
     def test_ordinary_numbers_are_listed(self):
         for i, text in enumerate(self.FINE):
             self.put(f"f{i:02}.txt", text)
@@ -196,19 +222,26 @@ class PrivateThings(Case):
                 self.assertNotIn(f"[f{i:02}.txt", self.index())
 
     def test_leave_the_records_that_an_earlier_version_made(self):
-        self.put("a.txt", "cvv 123 bluebadger7"), self.put("b.txt", "fine"), self.run_tool("init")
+        invoice, top = "Invoice 7 DE89 3704 0044 0532 0130 00", "Pay 4111 1111 1111 1111"
+        self.put("a.txt", "cvv 123 bluebadger7"), self.put("b.txt", invoice), self.put("c.md", f"---\ntitle: {top}\n---\n"), self.run_tool("init")
         state = self.state()
-        state["files"]["a.txt"].update(head=["cvv 123 bluebadger7"], private=None), state.pop("reader")
-        state["gone"]["old.txt"] = {"hash": "x", "title": "Old", "note": ""}
+        state["files"]["a.txt"].update(head=["cvv 123 bluebadger7"], shown="cvv 123 bluebadger7", private=None), state.pop("reader")
+        state["files"]["b.txt"].update(head=[invoice], shown=invoice), state["files"]["c.md"].update(head=[f"title: {top}"], title=top)
+        state["gone"]["old.txt"] = {"hash": "x", "title": "Old", "note": "", "head": [invoice]}
         for e in state["files"].values():
             e["stamp"][1] -= 10**10
             t = e["stamp"][1]
-        for n in "ab":
-            os.utime(self.root / f"{n}.txt", ns=(t, state["files"][f"{n}.txt"]["stamp"][1]))
-            state["files"][f"{n}.txt"]["stamp"][2] = os.stat(self.root / f"{n}.txt").st_ctime_ns
+        for n in ("a.txt", "b.txt", "c.md"):
+            os.utime(self.root / n, ns=(t, state["files"][n]["stamp"][1]))
+            state["files"][n]["stamp"][2] = os.stat(self.root / n).st_ctime_ns
+        page = self.root / "index.md"
+        page.write_text(self.index().replace("a.txt, listed by name only", "cvv 123 bluebadger7").replace("Invoice 7 IBAN …", invoice).replace("Pay …", top), "utf-8")
+        state["indexes"][""].append(tool().fingerprint(self.index()))
+        self.assertRegex(self.index(), self.NUMBERS)
         (self.root / ".archiver/state.json.gz").write_bytes(gzip.compress(json.dumps(state).encode()))
-        self.run_tool("update")
-        self.assertNotIn("bluebadger", self.index() + json.dumps(self.state()))
+        self.assertEqual(self.run_tool("update").strip(), "Up to date: 3 files in 1 folder.")
+        self.assertNotRegex(self.index() + json.dumps(self.state()), "bluebadger|" + self.NUMBERS)
+        self.assertIn("* [a.txt, listed by name only](a.txt)\n* [Invoice 7 IBAN …](b.txt)\n* [Pay …](c.md)", self.index())
 
     def test_a_deleted_file_leaves_no_text_behind(self):
         self.put("a.txt", "bluebadger"), self.run_tool("init"), self.run_tool("describe", "a.txt", "A"), (self.root / "a.txt").unlink(), self.run_tool("update")
@@ -304,7 +337,7 @@ class WhileWeRun(Case):
             p = subprocess.Popen([sys.executable, str(TOOL), "update"], cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             with self.assertRaises(subprocess.TimeoutExpired):
                 p.wait(1)
-            t.shutil.rmtree(self.root / ".archiver")
+            (self.root / ".archiver").rename(self.root / ".undone")  # all at once, as undo does it
         out, err = p.communicate(timeout=60)
         self.assertEqual((p.returncode, out), (1, ""))
         self.assertIn("undone", err)

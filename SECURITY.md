@@ -10,7 +10,7 @@ Apart from that it writes three things, all inside the folder you chose, and mak
 - a section in the top `AGENTS.md`
 - its records in `.archiver/`, which hold the first few lines of each file
 
-If the name or the first lines of a file look like a password, key, login, card number or IBAN, it is listed by name only. That check is a guess, so don't count on it. It also doesn't hide the file from your agent, which can still search and read it. Anyone who can open a folder can read its index. Set up private areas separately.
+If the name or the first lines of a file look like a password, key or login, it is listed by name only. Card numbers and IBANs are left out of its line and of the script's records. That check is a guess, so don't count on it. It also doesn't hide the file from your agent, which can still search and read it. Anyone who can open a folder can read its index. Set up private areas separately.
 
 In Claude Code, the plugin also runs the script when a session starts inside a folder you have mapped. Your agent reads your files with its own permissions, and what it reads goes to the company that runs its model.
 
