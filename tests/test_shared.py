@@ -5,6 +5,8 @@ import re
 import shutil
 import stat
 import subprocess
+import threading
+import time
 import unittest
 
 from test_edges import posix, tool
@@ -349,6 +351,16 @@ class BusyFiles(Case):
             t.write(self.root / "index.md", b"new")
         self.assertEqual((self.root / "index.md").read_bytes(), b"new")
         self.assertEqual(sorted(p.name for p in self.root.rglob("*") if p.is_file()), ["index.md"])
+
+    def test_nothing_runs_on_after_the_lock_is_gone(self):
+        t = tool()
+        (self.root / t.HOME).mkdir()
+        before, real = threading.active_count(), t.os.utime
+        self.addCleanup(setattr, t.os, "utime", real)
+        t.os.utime = lambda f: time.sleep(0.5)  # a slow drive, just when we finish
+        with t.lock(self.root):
+            time.sleep(1.2)
+        self.assertEqual(threading.active_count(), before)
 
     def test_a_lock_that_stays_open_does_not_spoil_the_run(self):
         t = tool()

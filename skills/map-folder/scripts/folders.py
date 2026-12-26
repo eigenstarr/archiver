@@ -1883,11 +1883,13 @@ def lock(root, make=True):
                 with contextlib.suppress(OSError):
                     os.utime(f)
 
-    threading.Thread(target=beat, daemon=True).start()
+    pulse = threading.Thread(target=beat, daemon=True)
+    pulse.start()
     try:
         yield mine
     finally:
         done.set()
+        pulse.join(5)  # before Python 3.13.8, one that still runs when the program ends can crash it
         if mine():
             with contextlib.suppress(PermissionError):  # then the next run takes it over
                 patiently(f.unlink, True)
