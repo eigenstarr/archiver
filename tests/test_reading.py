@@ -6,7 +6,10 @@ import gzip
 import io
 import json
 import os
+import re
 import shutil
+import subprocess
+import sys
 import time
 import unittest
 import zipfile
@@ -163,6 +166,50 @@ class Excel(Case):
         self.assertIn("Acme | 845", out)
         self.assertIn("cut.xlsx", out)
 
+    def test_a_format_that_belongs_to_a_colour_rule_is_not_mixed_up_with_a_cells_own(self):
+        styles = ('<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy-mm-dd"></numFmt><numFmt numFmtId="165" formatCode="[&gt;9]0.0;0.00"></numFmt></numFmts><cellXfs><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/></cellXfs>'
+                  '<dxfs><dxf><numFmt numFmtId="14" formatCode="0.00%"/></dxf></dxfs></styleSheet>')
+        self.assertEqual(self.read(book(("S", [[46082, (46082, 1), (845.26, 2)]]), more={"xl/styles.xml": styles})), "2026-03-01 | 2026-03-01 | 845.3")
+
+    def test_letters_in_a_number_format_do_not_make_it_a_date(self):
+        formats = ["#,##0.00 CHF", "0.00 USD", "General USD", "mm:ss.0", "[<1]0.0%;0", "000\\-00\\-0000", "(000) 000-0000", "0.0,"]
+        cells = [(845, 1), (845, 2), (845, 3), (0.5, 4), (5, 5), (0.5, 5), (12345678, 6), (301234567, 7), (1250000, 8)]
+        self.assertEqual(self.read(book(("S", [cells]), formats=formats)), "845 | 845 | 845 | 12:00 | 5 | 50% | 012-34-5678 | (030) 123-4567 | 1250000")
+
+    def test_dates_written_out_keep_their_time(self):
+        c = '<c t="d"><v>{}</v></c>'.format
+        self.assertEqual(self.read(book(("S", [[c("2026-03-01T14:30:00"), c("2026-03-01T00:00:00"), c("2026-03-01"), c("T09:15:00"), c("09:15:30.000"), c("PT37H30M")]]))),
+                         "2026-03-01 14:30 | 2026-03-01 | 2026-03-01 | 09:15 | 09:15:30 | PT37H30M")
+
+    def test_a_formula_that_was_never_calculated(self):
+        rows = [["Fee", 100], ["Total", '<c r="B2"><f>B1*2</f><v></v></c>', '<c r="C2"><f>B1*2</f></c>', '<c r="D2" t="str"><f>IF(1,"")</f><v></v></c>', '<c r="E2"><f>B1*2</f><v>0</v></c>']]
+        self.assertEqual(self.read(book(("S", rows)), "a.xlsx"), "Fee | 100\nTotal | (formula, not calculated) | (formula, not calculated) | | 0")
+        out = self.read(book(("S", rows), ("T", rows), workbook='<calcPr calcId="1" fullCalcOnLoad="1"/>'), "b.xlsx")
+        self.assertEqual(out.count("may be out of date"), 1)
+        self.assertNotIn("out of date", self.read(book(("S", [["x", 1]]), workbook='<calcPr fullCalcOnLoad="1"/>'), "c.xlsx"))
+        self.assertIn("b.xlsx", self.run_tool("find", "total"))
+
+    def test_other_ways_to_write_a_cell(self):
+        cells = ['<c t="b"><v>true</v></c>', '<c t="b"/>', '<c t="inlineStr"><is><t><![CDATA[Smith & Co <x>]]></t></is></c>', '<c s="0" r="D1" t="n"><v>7</v></c>']
+        self.assertEqual(self.read(book(("S", [cells])), "a.xlsx"), "TRUE | | Smith & Co <x> | 7")
+        sheet = "<?xml version='1.0'?><!-- made by <b>X</b> --><x:worksheet><x:sheetData><x:row><x:c><x:v>845</x:v></x:c></x:row></x:sheetData></x:worksheet>"
+        self.assertEqual(self.read(book(("S", []), more={"xl/worksheets/sheet1.xml": sheet}), "b.xlsx"), "845")
+
+    def test_a_hidden_sheet_is_marked(self):
+        data = book(("Now", [["x"]]), ("Old", [["y"]]), more={"xl/workbook.xml": '<workbook><sheets><sheet name="Now" r:id="r1"/><sheet name="Old" state="veryHidden" r:id="r2"/></sheets></workbook>'})
+        self.assertEqual(self.read(data), "Sheet: Now\nx\nSheet: Old (hidden sheet)\ny")
+
+    def test_a_file_with_a_password_is_not_called_a_picture(self):
+        out = self.read(b"\xd0\xcf\x11\xe0" + b"\0" * 600 + "EncryptedPackage".encode("utf-16-le") + b"\0" * 600)
+        self.assertIn("password", out)
+        self.assertNotIn("image", out)
+
+    def test_the_passage_from_a_wide_row_shows_the_match_and_the_first_cell(self):
+        self.save("a.xlsx", book(("S", [["Client", "Notes", "Rate"], ["Acme", "A long note about the client. " * 8, 8451]]))), self.run_tool("init")
+        line = self.run_tool("find", "8451").splitlines()[1]
+        self.assertRegex(line, r"^    Acme \| .*\| 8451$")
+        self.assertLess(len(line), 170)
+
     def test_awkward_ones_do_not_hang_or_stop_the_run(self):
         long = "a" * 300_000
         self.save("a.xlsx", book(("S", [["_xD800_ zebra"]]), workbook=f"<sheet {long}>", more={"xl/worksheets/sheet2.xml": "<row>" * 100_000}))
@@ -181,6 +228,104 @@ class Excel(Case):
         self.assertFalse(t.look(self.root / "a.xlsx")[2])
         t.BIG = 2000  # the unpacked size counts, so that a small file can't fill the memory
         self.assertTrue(t.look(self.root / "a.xlsx")[2])
+
+
+class Tables(Case):
+    """No figures from a table in an index, whatever the file."""
+    ROWS = [["Name", "Salary (gross)", "From"], ["Maud", "61,234 EUR gross per year"], ["Ben", "EUR 58,500 p.a."], ["Al", "70000 euros"], ["Di", "£61"], ["Bo", "52k p.a."], ["Eve", "all 12 months"]]
+    HEAD = ["Name | Salary (gross) | From", "Maud", "Ben", "Al", "Di", "Bo", "Eve | all 12 months"]
+
+    def ods(self, rows):
+        xml = "".join("<table:table-row>" + "".join(f'<table:table-cell office:value-type="{"string" if isinstance(c, str) else "float"}"><text:p>{escape(str(c))}</text:p></table:table-cell>' for c in row) + "</table:table-row>" for row in rows)
+        return pack({"content.xml": f'<office:spreadsheet><table:table table:name="S">{xml}</table:table></office:spreadsheet>'})
+
+    def test_salaries_stay_out(self):
+        rows = [*self.ROWS, [61234, 700]]
+        self.save("a.xlsx", book(("S", rows))), self.save("b.ods", self.ods(rows))
+        self.save("c.csv", "\n".join(",".join(f'"{x}"' for x in r) for r in rows).encode()), self.save("d.tsv", "\n".join("\t".join(map(str, r)) for r in rows).encode())
+        self.save("e.csv", "Name;Salary\nMaud;61234,50\n".encode()), self.run_tool("init")
+        for name in ("a.xlsx", "b.ods", "c.csv", "d.tsv"):
+            self.assertEqual(self.stored()["files"][name]["head"], self.HEAD, name)
+        self.assertEqual(self.stored()["files"]["e.csv"]["head"], ["Name | Salary", "Maud"])
+        for name in ("a.xlsx", "b.ods", "c.csv"):
+            self.assertIn("61,234 EUR", self.run_tool("read", name))
+
+    def test_an_open_document_sheet_is_read_in_rows(self):
+        xml = ('<office:body><table:table table:name="Rates"><table:table-row><table:table-cell><office:annotation><dc:creator>Bo</dc:creator><text:p>ask me</text:p></office:annotation><text:p>Acme</text:p></table:table-cell>'
+               '<table:table-cell table:number-columns-repeated="2"/><table:table-cell office:value-type="float"><text:p>1,250.50</text:p></table:table-cell><table:table-cell table:number-columns-repeated="16000"/></table:table-row></table:table>'
+               '<table:table table:name="Old"><table:table-row><table:table-cell><text:p>x</text:p></table:table-cell></table:table-row></table:table></office:body>')
+        self.assertEqual(self.read(pack({"content.xml": xml}), "a.ods"), "Sheet: Rates\n(comment: ask me) Acme | | | 1,250.50\nSheet: Old\nx")
+
+    def test_a_heading_that_names_a_secret_keeps_the_file_out(self):
+        for i, heading in enumerate(("API key", "Pwd", "PIN", "Token", "Client secret", "Passwort")):
+            rows = [["Service", heading], ["Stripe", "hunterZZ"]]
+            self.save(f"{i}.xlsx", book(("S", rows))), self.save(f"{i}.ods", self.ods(rows)), self.save(f"{i}.csv", f"Service,{heading}\nStripe,hunterZZ\n".encode())
+            self.save(f"{i}.docx", pack({"word/document.xml": "<w:tbl>" + "".join(f"<w:tr>{''.join(f'<w:tc><w:p><w:t>{c}</w:t></w:p></w:tc>' for c in r)}</w:tr>" for r in rows) + "</w:tbl>"}))
+        self.save("fine.csv", b"Secret Santa,Pinboard\nMaud,x\n"), self.run_tool("init")
+        self.assertNotIn("hunterZZ", self.index() + json.dumps(self.stored()))
+        self.assertEqual(self.index().count("may hold a password or key]"), 24)
+        self.assertIn("[Secret Santa | Pinboard; Maud | x](fine.csv)", self.index())
+
+
+class Limits(Case):
+    """Small files made to take all the time or memory there is."""
+    SHEET = "xl/worksheets/sheet1.xml"
+
+    def quick(self, data, name="a.xlsx", seconds=8, size=None):
+        t = tool()
+        self.save(name, data)
+        start = time.time()
+        out = t.look(self.root / name)
+        t.head(self.root / name)
+        self.assertLess(time.time() - start, seconds)
+        return out
+
+    def test_a_row_of_countless_empty_cells(self):
+        self.assertTrue(self.quick(pack({self.SHEET: "<worksheet><sheetData><row>" + "<c/>" * 400_000 + "</row>"}))[2])
+        self.assertTrue(self.quick(pack({self.SHEET: "<worksheet><sheetData><row>" + '<c r="A1"/>' * 4_000_000 + "</row>"}))[2])
+
+    def test_awkward_number_formats(self):
+        styles = '<styleSheet><numFmts><numFmt numFmtId="200" formatCode="{}"/></numFmts><cellXfs>' + '<xf numFmtId="200"/>' * 5000 + "</cellXfs></styleSheet>"
+        for code in ("[" * 100_000, "0" * 1_000_000, "[h" * 50_000, "0-" * 50_000):
+            self.assertIn("0" if "h" in code else "1", self.quick(pack({"xl/styles.xml": styles.format(code), self.SHEET: "<row>" + '<c><v>1</v></c>' * 900 + "</row>"}))[0])
+
+    def test_a_cell_far_out_to_the_right(self):
+        self.assertEqual(self.quick(pack({self.SHEET: '<row><c r="' + "A" * 400_000 + '1"><v>845</v></c></row>'}))[0].strip(), "845")
+
+    def test_a_long_string_used_by_many_cells(self):
+        shared = "<sst><si><t>" + "word " * 2_000_000 + "</t></si></sst>"
+        out = self.quick(pack({"xl/sharedStrings.xml": shared, self.SHEET: "<row>" + '<c t="s"><v>0</v></c>' * 2000 + "</row>"}))
+        self.assertTrue(out[2])
+        self.assertLessEqual(len(out[0]), 20_000_000)
+        out = self.quick(pack({"xl/sharedStrings.xml": shared, self.SHEET: '<row><c t="s"><v>0</v></c></row>'}))
+        self.assertLessEqual(len(out[0].strip()), 32_767)
+
+    def test_alphabets_that_are_not_alphabets(self):
+        for name in ("punycode", "idna", "unicode_escape", "zlib_codec"):
+            out = self.quick(f"From: a@b.test\nTo: c@d.test\nContent-Type: text/plain; charset={name}\n\n".encode() + b"a" * 400_000 + b"-" + b"aaaaaaaaab" * 40_000, "a.eml")
+            self.assertIn("aaaa", out[0])
+
+    def test_mail_in_mail_in_mail(self):
+        head = b"From: a@b.test\nTo: c@d.test\nSubject: zebra\nContent-Type: multipart/mixed; boundary=b0\n\n"
+        nest = b"".join(b"--b%d\nContent-Type: multipart/mixed; boundary=b%d\n\n" % (i, i + 1) for i in range(300))
+        self.assertIn("zebra", self.quick(head + nest + b"--b300\n\n" + b"\n" * 1_000_000, "a.eml")[0])
+        many = b"".join(b"--b0\nContent-Type: text/plain\n\nword %d\n" % i for i in range(3000))
+        out = self.quick(head + many + b"--b0--\n", "b.eml")
+        self.assertIn("word 2999", out[0])
+        self.assertFalse(out[2])
+
+    def test_a_file_that_takes_too_long_counts_as_partly_read(self):
+        t = tool()
+        t.PATIENCE = 0
+        self.save("a.xlsx", RATES), self.save("a.eml", bytes(mail(files=[("a.xlsx", RATES, "application/octet-stream")])))
+        self.assertTrue(t.look(self.root / "a.xlsx")[2])
+        self.assertTrue(t.look(self.root / "a.eml")[2])
+        self.assertIn("Hello", t.look(self.root / "a.eml")[0])
+
+    def test_find_names_a_file_it_read_only_in_part(self):
+        self.save("a.xlsx", pack({self.SHEET: "<row><c><v>845</v></c></row><row>" + "<c/>" * 20_000 + "</row>"})), self.run_tool("init")
+        self.assertRegex(self.run_tool("find", "zebra"), r"(?m)^Searched only in part.*: a\.xlsx$")
+        self.assertIn("only a part", self.run_tool("read", "a.xlsx"))
 
 
 def mail(body="Hello", subject="Rates", files=(), html=None, **more):
@@ -219,9 +364,9 @@ class Email(Case):
 
     def test_the_plain_version_wins_and_a_web_page_is_read_without_tags(self):
         page = "<html><head><style>p {color: red}</style></head><body><!--[if mso]><b>junk</b><![endif]--><p>Day&nbsp;rate <b>845</b></p><p>Bye</p></body></html>"
-        both = self.read(bytes(mail("Rate is 845", html="<p>Rate is <b>999</b></p>")), "a.eml")
+        both = self.read(bytes(mail("Rate is 845", html="<p>The rate is <b>845</b></p>")), "a.eml")
         self.assertIn("Rate is 845", both)
-        self.assertNotIn("999", both)
+        self.assertNotIn("The rate", both)
         self.assertEqual(self.read(bytes(mail(None, html=page)), "b.eml").partition("+0100\n")[2], "Day rate 845\nBye")
 
     def test_attachments_are_read_with_the_same_readers(self):
@@ -266,11 +411,98 @@ class Email(Case):
         self.assertIn("b.eml (", self.run_tool("find", "pell"))
         self.assertIn(inside, self.run_tool("read", "Mail/a.eml"))
 
-    def test_attached_files_are_named_before_pictures_in_the_text(self):
+    def test_attached_files_are_named_before_pictures_in_the_text_and_small_logos_not_at_all(self):
         logo = mail(None, html="<p>Hi <img src=cid:x></p>")
-        logo.add_related(b"\x89PNG\0", "image", "png", cid="<x>", filename="logo.png", disposition="inline")
+        logo.add_related(b"\x89PNG\0" * 5000, "image", "png", cid="<x>", filename="logo.png", disposition="inline")
         self.save("a.eml", bytes(logo)), self.save("b.eml", bytes(mail(files=[("scan.jpg", b"\xff\xd8\0", "image/jpeg")]))), self.run_tool("init")
-        self.assertIn("Not searchable inside: b.eml (scan.jpg), a.eml (logo.png)", self.run_tool("find", "zebra"))
+        small = mail(None, html="<p>Hi <img src=cid:x></p>")
+        small.add_related(b"\x89PNG\0", "image", "png", cid="<x>")
+        self.save("c.eml", bytes(small))
+        self.assertIn("Not searchable inside: b.eml (scan.jpg), a.eml (logo.png)\n", self.run_tool("find", "zebra"))
+
+    def alternative(self, *parts):
+        head = "From: a@b.test\nTo: c@d.test\nSubject: S\nContent-Type: multipart/alternative; boundary=X\n\n"
+        return (head + "".join(f"--X\nContent-Type: {kind}\n\n{body}\n" for kind, body in parts) + "--X--\n").encode()
+
+    def test_an_invitation_keeps_its_time_and_place(self):
+        event = ("BEGIN:VCALENDAR\nBEGIN:VTIMEZONE\nBEGIN:STANDARD\nDTSTART:19701025T030000\nEND:STANDARD\nEND:VTIMEZONE\nBEGIN:VEVENT\nSUMMARY:Rates\\, again\nDTSTART;TZID=Europe/Berlin:20260301T140000\nDTEND:20260301T150000Z\n"
+                 "LOCATION:Room Ze\n bra\nEND:VEVENT\nEND:VCALENDAR")
+        out = self.read(self.alternative(("text/plain", "You are invited."), ("text/html", "<p>You are invited.</p>"), ("text/calendar; method=REQUEST", event)), "a.eml")
+        self.assertTrue(out.endswith("\nYou are invited.\nSummary: Rates, again\nStart: 2026-03-01 14:00\nEnd: 2026-03-01 15:00 UTC\nLocation: Room Zebra"), out)
+
+    def test_a_web_page_that_says_more_wins_from_the_plain_version(self):
+        out = self.read(self.alternative(("text/plain", "This mail needs an HTML viewer."), ("text/html", "<table><tr><td>Acme</td><td>845</td></tr></table>")), "a.eml")
+        self.assertIn("Acme 845", out)
+        self.assertNotIn("viewer", out)
+        self.assertIn("ends in May", self.read(self.alternative(("text/plain", "See the web version"), ("text/html", "<p>The contract with Acme ends in May unless we both sign</p>")), "b.eml"))
+
+    def test_words_are_not_split_by_their_looks(self):
+        out = self.read(b"From: a@b.test\nTo: c@d.test\nContent-Type: text/html\n\n<p>Day ra<b>te</b> 8<span class=x>45</span></p><p>Zah&shy;lung</p>", "a.eml")
+        self.assertIn("Day rate 845\nZahlung", out)
+        self.put("p.html", "<p>Day ra<b>te</b></p>")
+        self.assertIn("Day rate", self.run_tool("read", "p.html"))
+
+    def test_files_that_are_not_what_their_name_says(self):
+        files = [("photo.txt", b"\xff\xd8\xff\xe0\0\x10JFIF" * 9, "image/jpeg"), ("rates.pdf", self.excel(RATES), "application/pdf"), ("rates.xls", self.excel(RATES), "application/vnd.ms-excel"),
+                 ("page.xls", b"<html><table><tr><td>Pell</td><td>77</td></tr></table>", "application/vnd.ms-excel"), ("a.zip", pack({"x.txt": "y"}), "application/zip"), ("b.csv", pack({"x.txt": "y"}), "text/csv")]
+        out = self.read(bytes(mail(files=files)), "a.eml")
+        self.assertIn("Not searchable inside: a.eml (photo.txt, a.zip, b.csv)", out)
+        self.assertEqual(out.count("Acme | 845"), 2)
+        self.assertIn("Pell 77", out)
+        self.save("x.txt", b"\x89PNG\0\1"), self.save("y.csv", pack({"x.txt": "y"}))
+        self.assertRegex(self.run_tool("find", "zebra"), r"Not searchable, look if it matters: x\.txt, y\.csv")
+
+    @staticmethod
+    def excel(data):
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return pack({"[Content_Types].xml": "<Types/>", **{n: z.read(n) for n in z.namelist()}})
+
+    def test_a_body_that_could_not_be_decoded_is_named(self):
+        head = "From: a@b.test\nTo: c@d.test\nSubject: S\n"
+        part = "--X\nContent-Type: text/plain\nContent-Transfer-Encoding: base64\n\nUmF0ZSBpcyA4NDU=\n--X--\n"
+        bodies = [head + "Content-Type: multipart/mixed\n\n" + part, head + "Content-Type: multipart/mixed; boundary=Y\n\n" + part, head + "Content-Transfer-Encoding: x-zoo\n\nabc",
+                  head + "Content-Transfer-Encoding: base64\n\nabcde", head + "Content-Type: text/plain; charset=no-such\n\ngr\xfcn", head + "\n\0\1\2"]
+        for i, body in enumerate(bodies):
+            self.assertIn(f"Not searchable inside: {i}.eml (the message itself)", self.read(body.encode("latin-1"), f"{i}.eml"))
+
+    def test_several_mails_in_one_file(self):
+        one = "From b@x.test Tue Mar  3 10:00:00 2026\nFrom: a@b.test\nTo: c@d.test\nSubject: {}\nContent-Transfer-Encoding: base64\n\n{}\n".format
+        data = one("one", base64.b64encode(b"first rate 845").decode()) + one("two", base64.b64encode(b"second rate 999").decode())
+        for name in ("a.eml", "b.mbox"):
+            out = self.read(data.encode(), name)
+            self.assertIn("Subject: one", out)
+            self.assertIn("first rate 845", out)
+            self.assertIn("Subject: two", out)
+            self.assertIn("second rate 999", out)
+
+    def test_letters_labelled_as_another_alphabet(self):
+        head = "From: a@b.test\nTo: c@d.test\nContent-Type: text/plain; charset=iso-8859-1\n\n"
+        self.assertIn("Gültig ab 1. März", self.read((head + "Gültig ab 1. März").encode(), "a.eml"))
+
+    def test_a_very_long_list_of_people(self):
+        to = ",\n ".join(f"=?utf-8?Q?J=C3=B6rg{i}?= <p{i}@x.test>" for i in range(600))
+        self.assertIn("Jörg599 <p599@x.test>", self.read(f"From: a@b.test\nTo: {to}\n\nbody".encode(), "a.eml"))
+
+    @unittest.skipUnless(os.name == "posix", "needs a shell script")
+    def test_attached_pdfs_share_one_time_limit_and_leave_nothing_behind(self):
+        fake, seen = self.root / "bin/pdftotext", self.root / "seen"
+        self.save("bin/pdftotext", b'#!/bin/sh\nif [ "$1" = - ]; then exit 1; fi\ndirname "$1" > "$SEEN"\nexec sleep 30\n'), fake.chmod(0o755)
+        self.save("docs/a.eml", bytes(mail(files=[(f"{i}.pdf", b"%%PDF-1.4\n%d" % i, "application/pdf") for i in range(9)])))
+        env = {**os.environ, "PATH": f"{fake.parent}{os.pathsep}{os.environ['PATH']}", "SEEN": str(seen)}
+        code = "import importlib.machinery as m, sys; t = m.SourceFileLoader('t', sys.argv[1]).load_module(); t.PDF_PATIENCE = 2; print(t.look(sys.argv[2])[1])"
+        start = time.time()
+        out = subprocess.run([sys.executable, "-W", "ignore", "-B", "-c", code, str(test_folders.TOOL), str(self.root / "docs/a.eml")], env=env, capture_output=True, text=True)
+        self.assertLess(time.time() - start, 10)
+        self.assertIn("8.pdf", out.stdout, out.stderr)
+        self.run_tool("init", "docs")
+        seen.unlink()
+        run = subprocess.Popen([sys.executable, str(test_folders.TOOL), "find", "zebra"], cwd=self.root / "docs", env=env, stdout=subprocess.DEVNULL)
+        while not (seen.exists() and seen.read_text().strip()) and time.time() - start < 30:
+            time.sleep(0.05)
+        self.assertTrue(os.path.isdir(seen.read_text().strip()))
+        run.terminate()
+        self.assertNotEqual(run.wait(10), 0)
+        self.assertFalse(os.path.exists(seen.read_text().strip()))
 
     def test_the_index_line_starts_with_the_subject(self):
         self.save("a.eml", b"Received: from x\r\n" * 400 + bytes(mail("The rate goes up.", "New rate for Acme", files=[("pay.xlsx", RATES, "application/octet-stream")]))), self.run_tool("init")
@@ -310,9 +542,15 @@ class WordFiles(Case):
         self.assertEqual(self.read(pack({"word/document.xml": body}), "a.docx"), "day rate 750\n5\nstays")
 
     def test_tabs_breaks_and_drawings(self):
-        body = ('<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>Rent:</w:t><w:tab/><w:t>900</w:t><w:br/><w:t>10</w:t><w:noBreakHyphen/><w:t>12</w:t></w:r>'
+        body = ('<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:t>Rent:</w:t><w:tab/><w:t>900</w:t><w:br/><w:t>10</w:t><w:noBreakHyphen/><w:t>12</w:t><w:ptab w:alignment="right"/><w:t>no\u00adte</w:t></w:r>'
                 '<w:drawing><wp:posOffset>-914400</wp:posOffset></w:drawing></w:p>')
-        self.assertEqual(self.read(pack({"word/document.xml": body}), "a.docx"), "Rent: 900\n10-12")
+        self.assertEqual(self.read(pack({"word/document.xml": body}), "a.docx"), "Rent: 900\n10-12 note")
+
+
+    def test_a_text_box_is_read_once(self):
+        box = "<w:txbxContent><w:p><w:t>boxed</w:t></w:p></w:txbxContent>"
+        body = f"<w:p><mc:AlternateContent><mc:Choice>{box}</mc:Choice><mc:Fallback>{box}</mc:Fallback></mc:AlternateContent></w:p><w:p><w:t>after</w:t></w:p>"
+        self.assertEqual(self.read(pack({"word/document.xml": body}), "a.docx"), "boxed\nafter")
 
 
 class Slides(Case):
@@ -359,6 +597,37 @@ class Accents(Case):
         self.assertIn("Nothing found", self.run_tool("find", "하"))  # not a part of 한
         self.assertIn("Nothing found", self.run_tool("find", "カス"))
         self.assertIn("Nothing found", self.run_tool("find", "\u0301"))
+
+    def test_letters_that_are_not_an_accent_away(self):
+        self.put("a.txt", "Straße ılık Đường Łódź søt ΟΔΟΣ"), self.run_tool("init")
+        for word in ("strasse", "STRAßE", "ilik", "duong", "lodz", "sot", "οδος", "ΟΔΟΣ", "οδοσ"):
+            self.assertIn("a.txt", self.run_tool("find", word), word)
+
+
+class Numbers(Case):
+    def finds(self, *words):
+        return set(re.findall(r"^(\w+)\.txt", self.run_tool("find", *words), re.M))
+
+    def test_are_found_however_they_are_written(self):
+        for name, text in {"plain": "costs 1250 a day", "comma": "costs 1,250 a day", "dot": "costs 1.250 a day", "space": "costs 1 250 a day", "thin": "costs 1\u202f250 a day", "swiss": "costs 1'250 a day", "euro": "costs €1,250.50 a day",
+                           "cents": "costs 1250.5 a day", "german": "costs 1.250,50 a day", "round": "costs 1250.00"}.items():
+            self.put(name + ".txt", text)
+        self.run_tool("init")
+        every = {"plain", "comma", "dot", "space", "thin", "swiss", "euro", "cents", "german", "round"}
+        for typed in ("1250", "1,250", "1.250", "1 250", "€1250", "1'250", "1.250 €", "1250.00"):
+            self.assertLessEqual(every - ({"euro", "cents", "german"} if typed.endswith(".00") else set()), self.finds(typed), typed)
+        for typed in ("1,250.50", "1250.5", "1250.50", "1.250,50"):
+            self.assertEqual(self.finds(typed), {"euro", "cents", "german"}, typed)
+
+    def test_dates_and_phone_numbers_are_not_amounts(self):
+        for name, text in {"date": "on 2.2026 and 01.02.2026", "phone": "call +49 151 234 567 or 030 123 456", "longer": "1 250 300 pieces", "list": "845,900,12"}.items():
+            self.put(name + ".txt", text)
+        self.run_tool("init")
+        for typed in ("22026", "49151234567", "30123456", "1250"):
+            self.assertEqual(self.finds(typed), set(), typed)
+        self.assertEqual(self.finds("2.2026"), {"date"})
+        self.assertEqual(self.finds("1250300"), {"longer"})
+        self.assertEqual(self.finds("900"), {"list"})
 
 
 class Upgrade(Case):
