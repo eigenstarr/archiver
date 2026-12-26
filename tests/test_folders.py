@@ -10,7 +10,7 @@ import unittest
 import urllib.parse
 import zipfile
 
-TOOL = pathlib.Path(__file__).parent.parent / "bin" / "folders"
+TOOL = pathlib.Path(__file__).parent.parent / "scripts" / "folders.py"
 MARK = "<!-- archiver: this list keeps itself up to date. Edited lines are kept. -->"
 
 

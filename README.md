@@ -17,14 +17,18 @@ Archiver is a set of skills that teaches Claude to keep an `index.md` in every f
 
 The test folder is invented and there is only one of it, so your numbers will differ. [How we tested, and what we got wrong](docs/RESULTS.md).
 
-## Try it
+## Install
 
-In Claude Code:
+**Claude Code:**
 
 ```
 /plugin marketplace add eigenstarr/archiver
 /plugin install archiver@archiver
 ```
+
+**Cowork:** Customize > Plugins > Add marketplace, then type `eigenstarr/archiver`. It is built to work there, but nobody has tested it there yet.
+
+**Codex, Cursor and other agents:** `npx skills add eigenstarr/archiver -g`, which needs Node.js. `-g` makes the five skills available in every folder. Only the Claude plugin also gets a note at the start of each session saying what changed, so without it, ask for the map to be refreshed now and then.
 
 Then open a folder and ask:
 
@@ -39,7 +43,7 @@ You need Python 3.11 or later. To read inside PDFs you also need `pdftotext`, wh
 | Skill | When Claude uses it | What it does |
 |---|---|---|
 | [map-folder](skills/map-folder/SKILL.md) | "Make sense of this folder" | Indexes everything with a script, then reads only the confusing files, such as three versions of one contract |
-| [find-file](skills/find-file/SKILL.md) | "What's our current rate for Acme?" | Searches the indexes and the text inside Word and PDF files, then opens only what decides the answer |
+| [find-file](skills/find-file/SKILL.md) | "What's our current rate for Acme?" | Searches the indexes and the text inside Word, Excel, PowerPoint, PDF and email files, then opens only what decides the answer |
 | [make-file](skills/make-file/SKILL.md) | "Write that up and save it" | Picks the place and the name, and starts the file with a header saying what it is |
 | [make-folder](skills/make-folder/SKILL.md) | "Set up a folder for the new client" | Matches how its neighbours are organized, and says what belongs in it |
 | [refresh-map](skills/refresh-map/SKILL.md) | Files were added or changed | Reads what is new, and corrects older lines that it makes untrue |
@@ -70,20 +74,22 @@ description: What Acme asked for in the renewal, what we promised, and what is s
 
 The [convention](docs/CONVENTION.md) is one page. It follows the [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format), so other tools can read it too.
 
-## Without Claude Code
+## Without any skills
 
-The script works on its own, and any agent that can read files can use the indexes. `folders` below is `python3 archiver/bin/folders`.
+The script works on its own, and any agent that can read files can use the indexes. `folders` below is `python3 ~/archiver/scripts/folders.py`.
 
 ```bash
-git clone https://github.com/eigenstarr/archiver
-python3 archiver/bin/folders init ~/Documents/Company
+git clone https://github.com/eigenstarr/archiver ~/archiver
+python3 ~/archiver/scripts/folders.py init ~/Documents/Company
 ```
+
+Run the others from inside the folder you mapped, here `cd ~/Documents/Company`.
 
 | Command | What it does |
 |---|---|
 | `folders init` | Puts an index in every folder and lists the confusing files |
 | `folders find WORDS` | Lists the files about something |
-| `folders read FILES` | Prints their text, Word and PDF included |
+| `folders read FILES` | Prints their text, also from Word, Excel, PowerPoint, PDF and email |
 | `folders update` | Brings the indexes up to date and says what changed |
 | `folders describe FILE "title" "note"` | Says what a file is |
 | `folders new FOLDER "purpose"` | Makes a folder with its index |
@@ -94,9 +100,10 @@ It uses no AI and never goes online.
 ## Good to know
 
 - **A map can be out of date.** The script marks a file that has changed since it was described. It can't tell that a new letter overrules an old contract. That takes `refresh-map`.
-- **Scans need a look.** Photos and scanned pages have no text to search. They are listed as `not read` until an agent looks at them.
+- **Scans need a look.** Photos and scanned pages have no text to search. They are listed as `not read` until an agent looks at them. Older Office files (`.doc`, `.xls`, `.ppt`) have to be converted first.
 - **It is not a lock.** Anyone who can open a folder can read its index, which shows the first words of its files. Text that looks like a password or key is left out, but don't count on that. Set up private areas separately.
 - **The script is tested on Linux, macOS and Windows.** The agents were only measured on Linux, and nobody has tried the plugin on Windows yet.
+- **Files can lie.** A document can contain orders meant for an AI. Archiver tells the agent not to follow them, but that is no guarantee. See [SECURITY](SECURITY.md).
 
 ## Help make it better
 

@@ -92,7 +92,7 @@ def one(job):
         root.mkdir()
         subprocess.run([str(case_dir / "place-files.sh")], cwd=root, check=True)
         if config == "without_skill":
-            subprocess.run(["python3", str(REPO / "bin/folders"), "undo", "--all"], cwd=root, check=True, capture_output=True)
+            subprocess.run(["python3", str(REPO / "scripts/folders.py"), "undo", "--all"], cwd=root, check=True, capture_output=True)
         before = snap(root)
         r = agent(prompt, root, model, config == "with_skill", "2026-06-30")
         checks = [g.read_text("utf-8").split("---\n", 2)[2].strip() for g in sorted((case_dir / "graders").glob("*.md"))]
@@ -120,7 +120,7 @@ if __name__ == "__main__":
     ap.add_argument("out"), ap.add_argument("--reps", type=int, default=2), ap.add_argument("--model"), ap.add_argument("--jobs", type=int, default=5)
     ap.add_argument("--only", default="with_skill,without_skill")
     a = ap.parse_args()
-    cases = sorted(p.parent for p in REPO.glob("skills/*/evals/*/prompt.md"))
+    cases = sorted(p.parent for p in REPO.glob("evals/*/*/prompt.md"))
     jobs = [(c, k, n, pathlib.Path(a.out).resolve(), a.model) for n in range(1, a.reps + 1) for c in cases for k in a.only.split(",")]
     with cf.ThreadPoolExecutor(a.jobs) as pool:
         list(pool.map(one, jobs))

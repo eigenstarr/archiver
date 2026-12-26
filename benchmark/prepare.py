@@ -52,7 +52,7 @@ def main():
     env = {**os.environ, "FOLDERS_TODAY": "2026-08-20"}
     shutil.copytree(after, out / "messy")
     shutil.copytree(after, out / "listed")
-    subprocess.run([sys.executable, str(REPO / "bin/folders"), "init", str(out / "listed")], check=True, capture_output=True, env=env)
+    subprocess.run([sys.executable, str(REPO / "scripts/folders.py"), "init", str(out / "listed")], check=True, capture_output=True, env=env)
     log = {}
     work = out / "work/Company"
     shutil.copytree(before, work)
