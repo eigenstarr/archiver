@@ -92,7 +92,7 @@ SECRET_NAME = re.compile(r"(?i)secret(?!ar)|credential|passw|api.?key|^id_(rsa|d
 PASSWORD = r"password|passwd|passphrase|passcode|passwort|kennwort|mot de passe|contraseña|\bsenha\b"
 SECRET_HINT = re.compile(f"(?i){PASSWORD}")
 SECRET_TEXT = re.compile(rf"""(?i)PRIVATE KEY|({PASSWORD}|secret|token|api[ _-]?key|access[ _-]?key|\bpin|\bpin code)\w*["']?\s*([:=]|is\b)\s*\S""")
-SECRET_CELL = re.compile(r"(?i)\W*(?:\w+[ _-]+){0,3}(?:pwd|pin(?: code)?|api[ _-]?key|access[ _-]?key|token|secret)s?\W*")  # the heading of a column of secrets
+SECRET_CELL = re.compile(r"(?i)[\W_]*(?:[^\W_]+[ _-]+){0,3}(?:pwd|pin(?: code)?|api[ _-]?key|access[ _-]?key|token|secret)s?[\W_]*")  # the heading of a column of secrets
 REASONS = "link, not followed|not indexed inside|has its own setup|could not be opened"  # what we say about places we don't enter
 ENTRY = re.compile(r"\* \[(.+?)\]\((\S+?)\)(?: - (.*))?$")
 
@@ -216,7 +216,7 @@ def shapes(code):
         sums = "general" in bare or bool(re.search("[0#?]", re.sub(r"s\.0+", "s", bare)))  # then other letters are a currency or a unit
         clock = not sums and (long or bool(re.search("[hs]", bare)))
         day = not sums and bool(re.search("[yd]", bare) or "m" in bare and not clock)
-        m = re.fullmatch(r"[^0#?]*([#0?,]*[0#?])(?:\.([0#?]+))?[^0#?.,e/]*", bare)
+        m = re.fullmatch(r"[^0#?]*+((?:,*[0#?])+)(?:\.([0#?]+))?[^0#?.,e/]*", bare)
         pattern = re.sub(r"\[[^\[\]]*\]", "", whole)
         pattern = pattern if re.fullmatch(r"[ ()+-]*[0#]+(?:[ ()/-]+[0#]+)+", pattern) else ""  # such as 000-00-0000
         out.append(((when[1], float(when[2])) if when else None, (day, clock, long, "%" in bare, m[1].count("0") if m else 0, len(m[2] or "") if m else None, pattern)))
@@ -844,7 +844,7 @@ def split_index(body, known=lambda line: False):
     theirs, _, rest = body.partition(MARK)
     kept, lines, section, chosen = [], {"Folders": [], "Files": [], WAITING: []}, None, {}
     for line in rest.splitlines():
-        h = re.match(r"(#+) (.*?)\s*$", line)
+        h = re.match(r"(#+) (.*)", line.rstrip())
         if h:
             section = h[2] if h[1] == "#" and h[2] in lines else None
             if section:

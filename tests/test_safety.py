@@ -1,5 +1,6 @@
 """Ways this could hurt someone's files or mislead a reader. Each one happened once in review."""
 import argparse
+import ast
 import concurrent.futures
 import contextlib
 import gzip
@@ -11,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 import unittest.mock
 
@@ -29,6 +31,60 @@ FIRST_RULES = """## Finding and filing
 | Notes on a subject | `agent/notes/` | `subject.md` |
 | Work for a task | `agent/work/YYYY-MM-DD-subject/` | says what it is |
 """  # the AGENTS.md section that 0.1.0 wrote
+
+
+class Patterns(Case):
+    """A person's file can hold any run of characters, and one bad regular expression then takes hours."""
+    def every(self):
+        """Every regular expression in the script, also the ones to come, with a letter where it is filled in later."""
+        t, out, script = tool(), [], TOOL.read_text("utf-8")
+        for node in ast.walk(ast.parse(script)):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name) and node.func.value.id == "re" and node.func.attr != "escape":
+                name = re.match(r"\w*", script.splitlines()[node.lineno - 1])[0]
+                p, way = getattr(t, name, None), node.func.attr
+                if isinstance(p, re.Pattern):  # one with a name is used elsewhere, perhaps in several ways
+                    source, flags, ways = p.pattern, p.flags, set(re.findall(rf"\b{name}\.(match|fullmatch|search|sub|split|findall|finditer)\b", script))
+                else:
+                    bits = node.args[0].values if isinstance(node.args[0], ast.JoinedStr) else [node.args[0]]
+                    known = [b.value if isinstance(b, ast.Constant) else getattr(t, getattr(b.value, "id", ""), "a") if isinstance(b, ast.FormattedValue) else None for b in bits]
+                    if None in known:
+                        continue
+                    source, flags, ways = known[0] if len(known) == 1 else "".join(map(str, known)), 0, {"finditer" if way == "compile" else way}
+                    for x in (f for a in [*node.args[1:], *(k.value for k in node.keywords)] for f in ast.walk(a) if isinstance(f, ast.Attribute) and f.attr in {"S", "I", "M"}):
+                        flags |= getattr(re, x.attr)
+                out.append((node.lineno, source, flags, {w if "match" in w or w == "search" else "finditer" for w in ways}))
+        return out
+
+    def test_none_takes_long_on_a_long_run_of_the_same(self):
+        every = self.every()
+        self.assertGreater(len(every), 80)
+        slow = []
+        for line, source, flags, ways in every:
+            raw = isinstance(source, bytes)
+            p = re.compile(source, flags)
+            start = re.match(r"(?:\(\?[a-z]+\))?\(?([<\w:!=?/#-]*)", source.decode() if raw else source)[1]
+            units = [*"_ 1(['\"<>{a A,.:;-=*#|&/\\\n\r\t", "a ", "a_", "1 ", "1,", "1.", "a:", "a-", "</a>", "<a>", "<a b=", "\\'", " |", ". ", "\r\n", " \n", start + " ", start + ">", start + ">a</"]
+            for unit in units:
+                n = 20
+                while n <= 100_000:
+                    run = (unit * n)[:n]
+                    began = time.process_time()
+                    for text in (run, f"{start} {run}~"):
+                        for way in ways:
+                            found = getattr(p, way)(text.encode() if raw else text)
+                            sum(1 for _ in found) if way == "finditer" else 0
+                    if time.process_time() - began > 0.5:
+                        slow.append(f"line {line}: {n} characters of {unit!r}: {source!r}")
+                        break
+                    n = n * 9 // 5
+                else:
+                    continue
+                break
+        self.assertEqual(slow, [])
+
+    def test_a_line_for_a_signature(self):
+        self.put("a.txt", "LEASE\n" + "_" * 4000 + "\nSigned"), self.put("b.txt", "Form\n" + "_ " * 4000 + "\nMaud"), self.run_tool("init")
+        self.assertIn("(a.txt)", self.index())
 
 
 class AgentsFile(Case):
