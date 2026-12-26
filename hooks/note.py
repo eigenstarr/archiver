@@ -25,7 +25,7 @@ def changes(root):
             return "The indexes are still being brought up to date. That finishes by itself, and `find` already works, only slower. What changed is not listed this time."
         out.seek(0), err.seek(0)
         if not code:
-            return out.read().decode("utf-8", "replace").strip()
+            return out.read().decode("utf-8", "replace").replace("\r\n", "\n").strip()
         print(err.read().decode("utf-8", "replace"), file=sys.stderr)
     return "The indexes could not be brought up to date. To see why, run the command above with `update --paths`."
 
@@ -57,7 +57,7 @@ Changes since last time:
 
 if __name__ == "__main__":
     try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
         main(sys.argv[1])
     except Exception:
         traceback.print_exc()
