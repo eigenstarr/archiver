@@ -68,11 +68,11 @@ Claude wrote the first two lines after reading the contracts. A script made the 
 
 We asked fresh AI agents ten questions about each of two invented folders, three times each.
 
-- **Less to read.** With a map that is kept up to date, the larger model used 51% fewer tokens (what AI use is counted in) per question in the company folder and 37% fewer in the family folder. It was right as often as before, 59 of 60 times.
-- **Fewer mistakes with a smaller model.** 57 of 60 answers were right with such a map, 49 of 60 without.
+- **Less to read.** With a map that is kept up to date, the larger model used 51% fewer tokens (roughly, how much text it has to take in) per question in the company folder and 37% fewer in the family folder. A question cost 46% and 33% less. It was right as often as before, 59 of 60 times.
+- **Perhaps fewer mistakes with a smaller model.** 57 of 60 answers were right with such a map, 49 of 60 without. With twenty questions that can still be chance.
 - **It saves less when nobody refreshes it.** After seven weeks of changes it was 37% and 18%. The right answers stayed about the same.
 - **The free index alone is not always enough.** In the family folder, full of scans and photos, the larger model read 26% more with only the script's index. Let Claude map a folder like that.
-- **A mistake in the map spreads.** Claude once described a new date as not agreed, though it was, and four of the six answers that relied on that line were wrong. Check the lines that matter to you, and correct them in the file.
+- **A mistake in the map spreads.** Claude once described a new date as not agreed, though it was, and four of the six answers given with that map were wrong. Check the lines that matter to you, and correct them in the file.
 - **What it costs.** Mapping about 200 files cost $0.44, and refreshing them $0.32 and $0.42. With the larger model you earn that back after 12 to 26 questions, with the smaller one only after hundreds.
 
 We made the folders and the questions ourselves, so your numbers will differ. [How we tested, a comparison with another tool, and what we got wrong](docs/RESULTS.md).
