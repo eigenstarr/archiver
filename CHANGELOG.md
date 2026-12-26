@@ -21,7 +21,7 @@ Comparing Archiver with other tools showed what 0.1.0 got wrong. This version fi
 
 **Works in more places**
 
-- Every skill brings its own copy of the script, so the skills can be installed in other agents: `npx skills add eigenstarr/archiver`.
+- Every skill brings its own copy of the script, so the skills can be installed in other agents: `npx skills add eigenstarr/archiver -g`. The `-g` makes them available in every folder.
 - The plugin no longer has a `bin` folder, which the Claude apps refuse. If you called `bin/folders` yourself, it is now `scripts/folders.py`.
 - The session note comes back after Claude shortens a long conversation, and subagents get one too.
 - The session note works on Windows computers that have `python` but no `python3`.

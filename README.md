@@ -28,7 +28,7 @@ The test folder is invented and there is only one of it, so your numbers will di
 
 **Cowork:** Customize > Plugins > Add marketplace, then type `eigenstarr/archiver`. It is built to work there, but nobody has tested it there yet.
 
-**Codex, Cursor and other agents:** `npx skills add eigenstarr/archiver`, which needs Node.js. You get the same five skills. Only Claude also gets a note at the start of each session saying what changed, so ask the others to refresh the map now and then.
+**Codex, Cursor and other agents:** `npx skills add eigenstarr/archiver -g`, which needs Node.js. `-g` makes the five skills available in every folder. Only the Claude plugin also gets a note at the start of each session saying what changed, so without it, ask for the map to be refreshed now and then.
 
 Then open a folder and ask:
 
@@ -76,12 +76,14 @@ The [convention](docs/CONVENTION.md) is one page. It follows the [Open Knowledge
 
 ## Without any skills
 
-The script works on its own, and any agent that can read files can use the indexes. `folders` below is `python3 archiver/scripts/folders.py`.
+The script works on its own, and any agent that can read files can use the indexes. `folders` below is `python3 ~/archiver/scripts/folders.py`.
 
 ```bash
-git clone https://github.com/eigenstarr/archiver
-python3 archiver/scripts/folders.py init ~/Documents/Company
+git clone https://github.com/eigenstarr/archiver ~/archiver
+python3 ~/archiver/scripts/folders.py init ~/Documents/Company
 ```
+
+Run the others from inside the folder you mapped, here `cd ~/Documents/Company`.
 
 | Command | What it does |
 |---|---|

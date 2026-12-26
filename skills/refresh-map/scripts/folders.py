@@ -766,8 +766,10 @@ def lock(root):
 
 def renew(section):
     """Our AGENTS.md section with the bullets of 0.1.0 replaced by today's. Every other byte stays as it is."""
-    out, new = [], NEW_BULLETS
-    for line in section.splitlines(True):
+    lines = section.splitlines(True)
+    here = {x.rstrip(b"\r\n") for x in lines}
+    out, new = [], [x for x in NEW_BULLETS if x not in here]  # a sync service can bring an old one back beside them
+    for line in lines:
         bare = line.rstrip(b"\r\n")
         if bare in OLD_BULLETS:
             line, new = b"".join(x + line[len(bare):] for x in new), []
@@ -779,9 +781,13 @@ def renew_agents(f):
     """Bring a section that an earlier version wrote up to date."""
     agents = f.root / "AGENTS.md"
     try:
-        data = agents.read_bytes() if agents.is_file() and not agents.is_symlink() else b""
+        data = agents.read_bytes() if agents.is_file() else b""
         m = OURS.search(data)
-        if m and renew(m[1]) != m[1]:
+        if not m or renew(m[1]) == m[1]:
+            return
+        if agents.is_symlink():
+            f.notes.append("AGENTS.md was left alone, because it is a link. Its lines about running `folders` are from an earlier version. Take them out yourself if you want.")
+        else:
             write(agents, data[:m.start(1)] + renew(m[1]) + data[m.end(1):])
             f.notes.append("Brought our section of AGENTS.md up to date.")
     except OSError as e:

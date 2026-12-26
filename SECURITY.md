@@ -22,6 +22,6 @@ This lowers the risk. It doesn't remove it: an index shows a file's first words,
 
 ## Report a problem
 
-[Report it privately on GitHub](https://github.com/eigenstarr/archiver/security/advisories/new). If that page doesn't work for you, open an issue that only says you found a security problem, without details, and we will arrange a private way to talk.
+If the [Security tab](https://github.com/eigenstarr/archiver/security) has a "Report a vulnerability" button, use it. Only the maintainers see what you write there. If there is no button, open an issue that says only that you found a security problem, without details, and we will arrange a private way to talk.
 
 The newest version is the one that gets fixes. Please don't send real documents. An invented file that shows the problem is best.

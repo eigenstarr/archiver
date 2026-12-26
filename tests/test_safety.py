@@ -123,6 +123,31 @@ class AgentsFileFrom010(Case):
         f.write_bytes(b"# Mine\n\nKeep.\n"), self.run_tool("init")
         self.assertEqual(f.read_bytes(), updated)
 
+    def test_an_old_bullet_that_a_sync_brings_back_is_dropped(self):
+        f = self.old(after="")
+        self.run_tool("update")
+        done = f.read_bytes()
+        for old in FIRST_RULES.encode().split(b"\n")[2:4]:
+            for place in (b"- `index.md` in each", b"- Off limits"):  # above today's bullets, and below
+                with self.subTest((old[:20], place)):
+                    f.write_bytes(done.replace(place, old + b"\n" + place))
+                    self.run_tool("update")
+                    self.assertEqual(f.read_bytes(), done)
+
+    def test_a_linked_one_is_left_alone_and_mentioned(self):
+        f = self.old()
+        f.rename(self.root / "house rules.txt")
+        try:
+            f.symlink_to("house rules.txt")
+        except OSError:
+            self.skipTest("links can't be made here")
+        before = f.read_bytes()
+        self.assertIn("AGENTS.md was left alone", self.run_tool("update"))
+        self.assertTrue(f.is_symlink())
+        self.assertEqual(f.read_bytes(), before)
+        f.write_bytes(before.replace(b"- `folders ", b"- Use `folders "))  # nothing of 0.1.0 left to replace
+        self.assertNotIn("AGENTS.md", self.run_tool("update"))
+
     def test_check_does_not_touch_it(self):
         f = self.old()
         before = f.read_bytes()
