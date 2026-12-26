@@ -37,7 +37,8 @@ COPIES = "/var/tmp" if PRIVATE else None  # where the copies of the folder go
 # Agents leave notes and scripts in /tmp, where a later session could find them, and the answers are in this repository.
 # So a session gets an empty /tmp of its own, and sees nothing where the repository is. Linux, as root.
 HIDE = REPO if pathlib.Path.home().is_relative_to(REPO.parent) else REPO.parent
-ALONE = ["unshare", "--mount", "sh", "-c", f'mount -t tmpfs tmpfs /tmp && mount -t tmpfs tmpfs "{HIDE}" && exec "$@"', "sh"]
+OWN = pathlib.Path.home() / ".claude/projects"  # transcripts of our own sessions, which may talk about the answers
+ALONE = ["unshare", "--mount", "sh", "-c", f'mount -t tmpfs tmpfs /tmp && mount -t tmpfs tmpfs "{HIDE}" && if [ -d "{OWN}" ]; then mount -t tmpfs tmpfs "{OWN}"; fi && exec "$@"', "sh"]
 
 
 @functools.cache
@@ -80,7 +81,8 @@ def agent(prompt, cwd, model, plugin, today, timeout=900, extra=(), env=()):
             for c in d["message"]["content"]:
                 if c["type"] == "tool_use":
                     tools[c["name"]] += 1
-                    steps.append(f"{c['name']}: " + str(c["input"].get("command") or c["input"].get("file_path") or c["input"].get("pattern") or c["input"].get("skill") or c["input"].get("query") or ""))
+                    at = f" in {c['input']['path']}" if c["name"] in ("Grep", "Glob") and c["input"].get("path") else ""
+                    steps.append(f"{c['name']}: " + str(c["input"].get("command") or c["input"].get("file_path") or c["input"].get("pattern") or c["input"].get("skill") or c["input"].get("query") or "") + at)
                     if c["name"] == "Skill":
                         skills.append(c["input"].get("skill"))
         elif d.get("subtype") == "init" and d.get("mcp_servers"):
