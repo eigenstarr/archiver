@@ -41,6 +41,7 @@ The first line was written by an agent that read the contract. The second was ma
 - **Point to the fact, don't repeat it.** The line says which contract sets the rate, not what the rate is. A copied number goes out of date without anyone noticing, and more people see a list than open a contract.
 - **Say what counts.** `in force`, `draft` or `replaced`. Add `(unconfirmed)` for a guess.
 - **Say when to look again.** `(check after 2027-09-30)` is reported once the date passes.
+- **Paths are followed.** When a file moves, notes that an agent left with `folders describe` get its new path. Words that a person typed are never touched: `folders update` says which of them name or link a file that isn't there.
 - **Doubt shows.** When a file's content changes, its line gets `(changed since described)` until someone reads it again.
 
 A comment in each index, `<!-- archiver: this list keeps itself up to date. Edited lines are kept. -->`, marks the part the script looks after. If you reword a line there, your wording stays. Sections other than Folders, Files and Not here yet are yours. The script never rewrites them, but it moves them above its own part. The top index usually has a `# Subjects` section for things spread over several folders.
@@ -71,10 +72,10 @@ Only files that are easy to get wrong are read and described up front: several v
 
 - `.archiver/` in the top folder holds the first few lines of each file, packed. If some subfolders are closed to other people, the records are closed to them too, and only someone who can open everything can run the script. It is simpler to set up private areas separately: a folder with its own setup is listed by the one above it, but not entered.
 - An `index.md` that somebody else wrote is left alone, and the script says so.
-- A file is listed by name only, without its first words, if it looks like it holds a password or key, or if more people can open the folder than the file.
+- A file is listed by name only, without its first words, if it looks like it holds a password, a key, a login, a card number or an IBAN, or if more people can open the folder than the file.
 - A line about a file that isn't there moves to a section called `Not here yet`. It goes back to its place when the file arrives. This happens when a sync service delivers the index first.
 - In a git repository, each `index.md` is committed like any other file. Look through them before you publish the folder. The script's records are left out.
 - Apps, disk images, photo libraries, `node_modules` and the like are listed as one thing and never written into. A folder with source code is not one of them: it gets indexes like any other.
 - If you type a second line about a file that already has one, yours is kept above the list.
 - What the script can't read, such as scans, is listed as `not read` until someone describes it. Charts and pictures inside Office files are missed without a warning.
-- `folders undo` takes out what the script added. Sections that you or an agent wrote are kept. `folders undo --all` takes those out too.
+- `folders undo` takes out what the script added. Sections that you or an agent wrote are kept, and so are lines you reworded and folders you asked for. `folders undo --all` takes the sections and lines out too.

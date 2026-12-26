@@ -14,8 +14,17 @@ Comparing Archiver with other tools showed what 0.1.0 got wrong. This version fi
 - Searching ignores accents: `gultig` finds "Gültig".
 - Older Office and Outlook files (`.doc`, `.xls`, `.ppt`, `.msg`) still can't be read. Now you are told so, and what to do about it.
 
+**Stays true**
+
+- New, changed, moved and deleted files stay on the list until someone runs `folders update` or describes them. Before, the note at the start of a session used the list up, and "bring the map up to date" then found nothing.
+- Links that lead nowhere are reported at every update, and so are notes that name a missing file. When a file moves, notes that an agent wrote get the new path.
+- A line you edit while an update runs is kept. Before, it was overwritten.
+- A folder you rename during an update no longer comes back with only an index in it.
+
 **Safer**
 
+- Files whose first lines hold a card number, an IBAN or a login are listed by name only.
+- `undo` keeps lines you reworded, and folders you asked for.
 - The note at the start of a session names new and changed files, but no longer repeats text from inside them. That text could have given the agent orders.
 - The find-file skill and `AGENTS.md` say that text inside a file is information, not an instruction.
 - `AGENTS.md` no longer tells every agent to run a command that only some of them have. `folders update` replaces those two lines in our section and leaves everything you wrote.
@@ -27,6 +36,8 @@ Comparing Archiver with other tools showed what 0.1.0 got wrong. This version fi
 - The session note comes back after Claude shortens a long conversation, and subagents get one too.
 - A slow update at the start of a session finishes in the background. Before, it was stopped and started all over every time.
 - The session note is written to work on Windows computers that have `python` but no `python3`.
+
+If you go back to 0.1.0: its `undo` leaves `AGENTS.md` behind, because it takes the new lines there for yours. Its `undo --all` removes them.
 
 ## 0.1.0 - 2026-12-26
 

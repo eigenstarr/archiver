@@ -72,7 +72,7 @@ These are from version 0.1.0 and one invented folder, so your numbers will diffe
 ## Good to know
 
 - **A map can be out of date.** The script marks a file that has changed since it was described. It can't tell that a new letter overrules an old contract. For that, ask Claude to bring the map up to date.
-- **It is not a lock.** Anyone who can open a folder can read its list, which shows the first words of its files. Files that seem to hold a password or key are listed by name only, but don't count on that.
+- **It is not a lock.** Anyone who can open a folder can read its list, which shows the first words of its files. Files that seem to hold a password, a login, a card number or an IBAN are listed by name only, but don't count on that. Pay and health details are not recognised.
 - **Files can lie.** A document can contain orders meant for an AI. Archiver tells the agent not to follow them, but that is no guarantee. See [SECURITY](SECURITY.md).
 - **Windows is less tried.** The script is tested there, and on Linux and macOS. The plugin has not been tried on Windows yet.
 
