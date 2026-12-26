@@ -92,7 +92,7 @@ SECRET_NAME = re.compile(r"(?i)secret(?!ar)|credential|passw|api.?key|^id_(rsa|d
 PASSWORD = r"password|passwd|passphrase|passcode|passwort|kennwort|mot de passe|contraseña|\bsenha\b"
 SECRET_HINT = re.compile(f"(?i){PASSWORD}")
 SECRET_TEXT = re.compile(rf"""(?i)PRIVATE KEY|({PASSWORD}|secret|token|api[ _-]?key|access[ _-]?key|\bpin|\bpin code)\w*["']?\s*([:=]|is\b)\s*\S""")
-SECRET_CELL = re.compile(r"(?i)\W*(?:\w+[ _-]+){0,3}(?:pwd|cv[vc]2?|pin(?: code)?|api[ _-]?key|access[ _-]?key|token|secret)s?\W*")  # the heading of a column of secrets
+SECRET_CELL = re.compile(r"(?i)[\W_]*(?:[^\W_]+[ _-]+){0,3}(?:pwd|cv[vc]2?|pin(?: code)?|api[ _-]?key|access[ _-]?key|token|secret)s?[\W_]*")  # the heading of a column of secrets
 LOGIN, USER = r"(?:log-?ins?|user[ ]?names?|user[ ]?id|benutzer(?:name)?)", r"user(?![ -]?(?:accept|agree|experience|feedback|group|guide|handbook|instruct|interface|interview|licen|manual|need|research|stor|survey|test))"
 WORD_AND_DIGIT = r"(?=\S{5})(?-i:[a-z])[a-z_.!-]*\d"
 SECRET_LOGIN = re.compile(rf"""(?ix)
@@ -135,12 +135,14 @@ def decode(data):
 
 PLAIN = {".txt", ".md", ".csv", ".tsv", ".eml", ".mbox", ".html", ".htm", ".json", ".rtf"}
 TAGGED = {".html", ".htm", ".xml", ".svg"}
-WORD, EXCEL, SLIDES, OPEN = {".docx", ".docm"}, {".xlsx", ".xlsm"}, {".pptx"}, {".odt", ".ods"}
+WORD, EXCEL = {".docx", ".docm", ".dotx", ".dotm"}, {".xlsx", ".xlsm", ".xltx", ".xltm"}
+SLIDES, OPEN = {".pptx", ".pptm", ".ppsx", ".ppsm", ".potx"}, {".odt", ".ods", ".odp"}
 PACKED = {*WORD, *EXCEL, *SLIDES, *OPEN, ".pdf"}
-AGAIN = {*WORD, *EXCEL, *SLIDES, *OPEN, ".eml", ".mbox", ".csv", ".tsv", ".html", ".htm"}
+AGAIN = {*WORD, *EXCEL, *SLIDES, *OPEN, ".eml", ".mbox", ".csv", ".tsv", ".html", ".htm", ".rtf"}
+LOCKED = "[has a password, so it can't be read here: ask for a copy without one]"
 OLD = {".doc": "docx", ".xls": "xlsx", ".ppt": "pptx", ".msg": ""}  # what we can't read, and what to turn it into
 # For attachments without a name.
-KINDS = {"wordprocessingml": ".docx", "spreadsheetml": ".xlsx", "presentationml": ".pptx", "opendocument.text": ".odt", "opendocument.spreadsheet": ".ods", "pdf": ".pdf", "html": ".html", "rtf": ".rtf"}
+KINDS = {"wordprocessingml": ".docx", "spreadsheetml": ".xlsx", "presentationml": ".pptx", "opendocument.text": ".odt", "opendocument.spreadsheet": ".ods", "opendocument.presentation": ".odp", "pdf": ".pdf", "html": ".html", "rtf": ".rtf"}
 # Excel's own number formats, by number, in the few shapes that shape() tells apart.
 FORMATS = {**dict.fromkeys([1, 3, 37, 38, 41, 42], "0"), **dict.fromkeys([2, 4, 39, 40, 43, 44], "0.00"), 9: "0%", 10: "0.00%", 22: "d h", 46: "[h]",
            **dict.fromkeys([14, 15, 16, 17, *range(27, 37), *range(50, 59)], "d"), **dict.fromkeys([18, 19, 20, 21, 45, 47], "h")}
@@ -173,9 +175,18 @@ def flat(xml, notes=True):
     def note(m):
         return f"(comment: {' '.join(re.sub(r'<[^<>]+>', ' ', re.sub(r'<(dc:|meta:)[^<>]*>[^<]*', '', m[1])).split())}) " if notes else ""
     xml = re.sub(r"<office:annotation(?=[\s>])[^<>]*(?<!/)>(.*?)(?:</office:annotation>|\Z)", note, xml, flags=re.S)
-    xml = re.sub(r"<text:tracked-changes\b.*?(?:</text:tracked-changes>|\Z)", "", xml, flags=re.S)  # deleted text
+    xml = re.sub(r"<text:(tracked-changes|page-number)\b[^<>]*(?<!/)>.*?(?:</text:\1>|\Z)", "", xml, flags=re.S)  # deleted text
     xml = re.sub(r"<text:(?:s|tab)\b[^<>]*>", " ", re.sub(r"</text:[ph]>|<text:line-break/>", "\n", xml))
     return html.unescape(re.sub(r"<[^<>]+>", "", xml))
+
+
+RICH = re.compile(r"\\([a-z]{1,32})(-?\d{1,9})? ?|((?:\\'[0-9a-f]{2})+)|(\\[^a-z]|[{}])|([^\\{}\r\n]+)", re.I | re.S)
+RICH_SIGNS = {"tab": "\t", "cell": " | ", "\\~": " ", "\\_": "-", "\\{": "{", "\\}": "}", "\\\\": "\\", "endash": "–", "emdash": "—", "bullet": "•", "lquote": "‘", "rquote": "’", "ldblquote": "“", "rdblquote": "”"}
+
+
+def joined_up(line):
+    """A line of an RTF file, where a letter such as an emoji can come in two halves."""
+    return "".join(line).encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
 
 
 def attributes(tag):
@@ -222,7 +233,7 @@ def shapes(code):
         sums = "general" in bare or bool(re.search("[0#?]", re.sub(r"s\.0+", "s", bare)))  # then other letters are a currency or a unit
         clock = not sums and (long or bool(re.search("[hs]", bare)))
         day = not sums and bool(re.search("[yd]", bare) or "m" in bare and not clock)
-        m = re.fullmatch(r"[^0#?]*([#0?,]*[0#?])(?:\.([0#?]+))?[^0#?.,e/]*", bare)
+        m = re.fullmatch(r"[^0#?]*+((?:,*[0#?])+)(?:\.([0#?]+))?[^0#?.,e/]*", bare)
         pattern = re.sub(r"\[[^\[\]]*\]", "", whole)
         pattern = pattern if re.fullmatch(r"[ ()+-]*[0#]+(?:[ ()/-]+[0#]+)+", pattern) else ""  # such as 000-00-0000
         out.append(((when[1], float(when[2])) if when else None, (day, clock, long, "%" in bare, m[1].count("0") if m else 0, len(m[2] or "") if m else None, pattern)))
@@ -381,14 +392,24 @@ class Reader:
         if ext == ".pdf":
             yield self.pdf(f, path)
         elif ext in PACKED:
+            if start.startswith(b"\xd0\xcf\x11\xe0") and path and "EncryptedPackage".encode("utf-16-le") in f.read(BIG):
+                self.say.append(LOCKED)
+                return
             with zipfile.ZipFile(f) as z:
+                more = self.part(z, "META-INF/manifest.xml", 0.1) if ext in OPEN else ""
+                if ":encryption-data" in more:
+                    if path:
+                        self.say.append(LOCKED)
+                    raise ValueError
+                if "opendocument.chart" in more or any("/charts/chart" in n for n in z.namelist()):
+                    self.say.append("[has charts, which can't be read]")
                 yield from self.sheets(z) if ext in EXCEL else self.tables(z) if ext == ".ods" else self.pages(z, ext)
         else:
             wide = start.startswith((b"\xff\xfe", b"\xfe\xff"))
-            letters, odd = ext in {".eml", ".mbox"}, b"\0" in start and not wide
+            letters, late, odd = ext in {".eml", ".mbox"}, ext in {".eml", ".mbox", ".rtf", ".html", ".htm"}, b"\0" in start and not wide
             if start.startswith(BINARY) or odd and not letters or ext not in PLAIN and not plain(start):
                 return
-            data = f.read(max(self.size, 1 << 20) if letters else self.size)  # an email can start with pages of postmarks
+            data = f.read(max(self.size, 1 << 20) if late else self.size)  # these can start with pages of postmarks or fonts
             self.cut = self.cut or bool(f.read(1))
             if letters:
                 raw = (decode(data).encode() if wide else data).lstrip(b"\xef\xbb\xbf\r\n\t ")
@@ -411,12 +432,7 @@ class Reader:
                 for row in csv.reader(io.StringIO(out), delimiter=max("\t;,|", key=line.count)):
                     yield self.row(row)
             else:
-                if ext in TAGGED:
-                    out = untagged(out)
-                if ext == ".rtf":
-                    out = re.sub(r"\{\\(?:fonttbl|colortbl|stylesheet|info|\*)(?:[^{}]|\{[^{}]*\})*\}", "", out)
-                    out = re.sub(r"[{}]|\\'..|\\[a-z]+-?\d* ?", "", re.sub(r"\\(par|line)\b ?", "\n", out))
-                yield out
+                yield from self.rich(out) if ext == ".rtf" else [untagged(out) if ext in TAGGED else out]
         if self.brief and self.figures and not self.words:
             yield "Only numbers"
 
@@ -435,6 +451,39 @@ class Reader:
         while cells and not cells[-1]:
             cells.pop()
         return " | ".join(cells) + "\n" if cells else ""
+
+    def rich(self, rtf):
+        """The lines of an RTF file. Fonts, colours, styles, pictures and notes for programs stand in groups of their own."""
+        m = re.search(r"\\ansicpg(\d{3,5})\b", rtf[:5000])
+        page = alphabet("cp" + m[1] if m else "") or "cp1252"
+        line, groups, hidden, spare, skip = [], [], False, 1, 0  # skip: letters for old programs, after a letter as a number
+        for i, m in enumerate(RICH.finditer(rtf)):
+            word, n, codes, sign, plain = m.groups()
+            if not i % 1000:
+                self.tick()
+            if sign == "{":
+                groups.append((hidden, spare))
+            elif sign == "}":
+                hidden, spare = groups.pop() if groups else (False, 1)
+            elif sign == "\\*" or word in {"fonttbl", "colortbl", "stylesheet", "info", "pict"}:
+                hidden = True
+            elif hidden:
+                continue
+            elif word in {"par", "line", "row", "page", "sect"} or sign in {"\\\n", "\\\r"}:
+                yield joined_up(line).rstrip(" |\t")
+                line = []
+            elif word == "uc":
+                spare = min(int(n or 1), 9)
+            elif word == "u" and n:
+                line.append(chr(int(n) % 65536))
+                skip = spare
+            elif codes or plain:
+                x = bytes.fromhex(codes.replace("\\'", "")) if codes else plain
+                x, skip = x[skip:], max(skip - len(x), 0)
+                line.append(x.decode(page, "replace") if codes else x)
+            else:
+                line.append(RICH_SIGNS.get(word or sign, ""))
+        yield joined_up(line)
 
     def pdf(self, f, path):
         if not shutil.which("pdftotext"):
@@ -561,7 +610,7 @@ class Reader:
             if kind == "inlineStr":
                 return string(inner)
             if not v:  # a program that can't calculate leaves the result out
-                return "(formula, not calculated)" if "<f" in inner and not (kind == "str" and "<v" in inner) else ""
+                return "(formula, not calculated)" if "<f" in inner and not self.brief and not (kind == "str" and "<v" in inner) else ""
             if self.brief:  # a formula can put a sum in a sentence
                 return "0"
             if kind == "n":
@@ -703,7 +752,7 @@ def look(path, size=DEPTH, brief=False, say=None):
     except Enough:
         r.cut = True
     except Exception:  # a damaged or locked file reads as "no text", and never stops the run
-        return "", [], False
+        out, r.missed, r.cut = [], [], False
     if say is not None:
         say += dict.fromkeys(r.say)
     out = "\n".join(out)[:size].replace("\xad", "")  # no soft hyphens
@@ -855,7 +904,7 @@ def split_index(body, known=lambda line: False):
     theirs, _, rest = body.partition(MARK)
     kept, lines, section, chosen = [], {"Folders": [], "Files": [], WAITING: []}, None, {}
     for line in rest.splitlines():
-        h = re.match(r"(#+) (.*?)\s*$", line)
+        h = re.match(r"(#+) (.*)", line.rstrip())
         if h:
             section = h[2] if h[1] == "#" and h[2] in lines else None
             if section:
@@ -1724,10 +1773,6 @@ def places(root, known):
 def no_text(path):
     """What to do about a file without text we can read."""
     ext = os.path.splitext(path)[1].lower()
-    if ext in PACKED:
-        with contextlib.suppress(OSError), open(path, "rb") as f:
-            if f.read(4) == b"\xd0\xcf\x11\xe0" and "EncryptedPackage".encode("utf-16-le") in f.read(BIG):
-                return "This file has a password, so it can't be read here. Ask for a copy without one."
     if ext not in OLD:
         return "No readable text. Look at it as an image if it is a picture or a scan. pdftoppm turns a PDF page into one: put it in the system's temporary folder, and delete it afterwards."
     return "An older Office or Outlook file, which this can't read. " + (
@@ -1757,7 +1802,7 @@ def cmd_read(a):
         say = []
         body, missed, part = look(root / path, say=say)
         body = "\n".join(x for x in (re.sub(r"[ \t\u00a0]+", " ", x).strip() for x in body.splitlines()) if x)
-        print(f"=== {path}\n" + (body[:a.limit] or no_text(root / path)))
+        print("\n".join(filter(None, [f"=== {path}", body[:a.limit] or not say and no_text(path)])))
         if len(body) > a.limit:
             print(f"[cut: {len(body) - a.limit:,} of {len(body):,} characters left out; --limit shows more]")
         if part:
