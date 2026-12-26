@@ -46,7 +46,7 @@ class LockedFolders(Case):
 
 class Secrets(Case):
     def stored(self):
-        return self.index() + gzip.decompress((self.root / ".agent-folders/state.json.gz").read_bytes()).decode()
+        return self.index() + gzip.decompress((self.root / ".archiver/state.json.gz").read_bytes()).decode()
 
     def test_passwords_and_keys_are_not_copied_into_a_list(self):
         self.put("settings.yaml", "db_password: hunter2"), self.put("server.pem", "-----BEGIN PRIVATE KEY-----\nMIIhunter2")
@@ -73,7 +73,7 @@ class Secrets(Case):
         self.run_tool("init", "share")
         self.assertNotIn("Dear Ann", self.index("share"))
         self.assertIn("For all of us", self.index("share"))
-        self.assertEqual(stat.S_IMODE((share / ".agent-folders/state.json.gz").stat().st_mode) & 0o077, 0)
+        self.assertEqual(stat.S_IMODE((share / ".archiver/state.json.gz").stat().st_mode) & 0o077, 0)
 
     @unittest.skipIf(os.name != "posix" or os.geteuid() != 0, "only root can hand a file to another group")
     def test_a_subfolder_that_belongs_to_a_smaller_group(self):
@@ -106,7 +106,7 @@ class Secrets(Case):
         subprocess.run(["git", "add", "-A"], cwd=self.root, check=True)
         names = subprocess.run(["git", "ls-files"], cwd=self.root, capture_output=True, text=True).stdout
         self.assertIn("index.md", names)
-        self.assertNotIn(".agent-folders", names)
+        self.assertNotIn(".archiver", names)
 
     @posix
     def test_the_records_are_as_closed_as_the_most_closed_folder(self):
@@ -116,7 +116,7 @@ class Secrets(Case):
         self.put("a.txt"), self.put("pay/b.txt", "salary list")
         (self.root / "pay").chmod(0o700)
         self.run_tool("init")
-        self.assertEqual(stat.S_IMODE((self.root / ".agent-folders/state.json.gz").stat().st_mode) & 0o077, 0)
+        self.assertEqual(stat.S_IMODE((self.root / ".archiver/state.json.gz").stat().st_mode) & 0o077, 0)
         self.assertIn("salary list", self.index("pay"))
 
     @posix
@@ -153,7 +153,7 @@ class OnlineOnly(Case):
 
 class TwoComputers(Case):
     def records(self):
-        return (self.root / ".agent-folders/state.json.gz").read_bytes()
+        return (self.root / ".archiver/state.json.gz").read_bytes()
 
     def test_an_index_several_versions_behind_does_not_win(self):
         self.put("a.txt", "lease"), self.run_tool("init"), self.run_tool("describe", "a.txt", "Lease", "draft")
@@ -391,7 +391,7 @@ class UndoLeavesNothingUnsaid(Case):
     def test_a_section_whose_end_was_deleted(self):
         f = self.put("AGENTS.md", "# Mine\n")
         self.run_tool("init")
-        f.write_text(re.sub("<!-- agent-folders:end -->\n", "", f.read_text("utf-8")), "utf-8")
+        f.write_text(re.sub("<!-- archiver:end -->\n", "", f.read_text("utf-8")), "utf-8")
         before = f.read_bytes()
         self.run_tool("init")
         self.assertEqual(f.read_bytes(), before)

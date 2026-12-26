@@ -16,7 +16,7 @@ Company/
 ├── agent/                the agent's own things
 │   ├── notes/            what it has learned, one file per subject
 │   └── work/             one folder per task
-└── .agent-folders/       the script's records
+└── .archiver/       the script's records
 ```
 
 ## 1. An index in every folder
@@ -41,7 +41,7 @@ The first line was written by an agent that read the contract. The second was ma
 - **Say when to look again.** `(check after 2027-09-30)` is reported once the date passes.
 - **Doubt shows.** When a file's content changes, its line gets `(changed since described)` until someone reads it again.
 
-A comment in each index, `<!-- agent-folders: this list keeps itself up to date. Edited lines are kept. -->`, marks the part the script looks after. If you reword a line there, your wording stays. Sections other than Folders and Files are yours, and the script never rewrites them. The top index usually has a `# Subjects` section for things spread over several folders.
+A comment in each index, `<!-- archiver: this list keeps itself up to date. Edited lines are kept. -->`, marks the part the script looks after. If you reword a line there, your wording stays. Sections other than Folders and Files are yours, and the script never rewrites them. The top index usually has a `# Subjects` section for things spread over several folders.
 
 ## 2. A header on every file an agent makes
 
@@ -67,7 +67,7 @@ Only files that are easy to get wrong are read and described up front: several v
 
 ## Good to know
 
-- `.agent-folders/` in the top folder holds the first few lines of every file, packed. If some subfolders are closed to other people, the records are closed to them too, and only someone who can open everything can run the script. It is simpler to set up private areas separately: a folder with its own setup is listed by the one above it, but not entered.
+- `.archiver/` in the top folder holds the first few lines of every file, packed. If some subfolders are closed to other people, the records are closed to them too, and only someone who can open everything can run the script. It is simpler to set up private areas separately: a folder with its own setup is listed by the one above it, but not entered.
 - An `index.md` that somebody else wrote is left alone, and the script says so.
 - A file is listed by name only, without its first words, if it looks like it holds a password or key, or if more people can open the folder than the file.
 - A line about a file that isn't there moves to a section called `Not here yet`. It goes back to its place when the file arrives. This happens when a sync service delivers the index first.

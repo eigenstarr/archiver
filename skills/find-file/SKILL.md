@@ -1,6 +1,6 @@
 ---
 name: find-file
-description: Find a file, or answer a question from someone's files, by searching the folder indexes and the text inside Word and PDF files in one step instead of opening everything. Use this first whenever a question depends on documents in a folder that has an index.md or .agent-folders, such as "what's our current rate for Acme", "where's the lease", "which invoices are unpaid", even if the user never mentions files or an index.
+description: Find a file, or answer a question from someone's files, by searching the folder indexes and the text inside Word and PDF files in one step instead of opening everything. Use this first whenever a question depends on documents in a folder that has an index.md or .archiver, such as "what's our current rate for Acme", "where's the lease", "which invoices are unpaid", even if the user never mentions files or an index.
 ---
 
 # Find a file

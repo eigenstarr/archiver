@@ -110,7 +110,7 @@ class Descriptions(Case):
     def test_lost_records_do_not_hide_that_a_file_changed(self):
         a = self.put("a.txt", "lease")
         self.run_tool("init"), self.run_tool("describe", "a.txt", "Lease", "in force")
-        shutil.rmtree(self.root / ".agent-folders")
+        shutil.rmtree(self.root / ".archiver")
         a.write_text("lease ended", "utf-8")
         later = time.time() + 60
         os.utime(a, (later, later))
@@ -121,7 +121,7 @@ class Descriptions(Case):
         a = self.put("a.txt", "lease")
         self.put("b.txt")
         self.run_tool("init"), self.run_tool("describe", "a.txt", "Lease", "in force")
-        shutil.rmtree(self.root / ".agent-folders")
+        shutil.rmtree(self.root / ".archiver")
         a.unlink()
         self.run_tool("init")
         self.assertRegex(self.index(), r"(?s)# Not here yet.*Lease")
@@ -147,7 +147,7 @@ class AgentsFile(Case):
                 self.run_tool("init")
                 f.write_bytes(change(f.read_bytes()))
                 self.run_tool("update"), self.run_tool("init")
-                self.assertEqual(f.read_bytes().count(b"agent-folders:start"), 1)
+                self.assertEqual(f.read_bytes().count(b"archiver:start"), 1)
                 self.run_tool("undo")
                 self.assertEqual(f.read_bytes().replace(b"\r\n", b"\n"), b"# Mine\n")
 
@@ -274,7 +274,7 @@ class Private(Case):
         self.run_tool("update")
         self.assertIn("* [pin.txt, private](pin.txt)", self.index())
         self.assertIn("hello all", self.index())
-        self.assertNotIn(b"4711", gzip.decompress((self.root / ".agent-folders/state.json.gz").read_bytes()))
+        self.assertNotIn(b"4711", gzip.decompress((self.root / ".archiver/state.json.gz").read_bytes()))
 
 
 class CloudFiles(Case):
@@ -301,7 +301,7 @@ class CloudFiles(Case):
 class Lock(Case):
     def test_stays_fresh_during_a_long_run_and_is_not_taken_from_someone_else(self):
         t = tool()
-        f = self.root / ".agent-folders/lock"
+        f = self.root / ".archiver/lock"
         with t.lock(self.root):
             first = f.stat().st_mtime_ns
             time.sleep(2.5)
@@ -310,7 +310,7 @@ class Lock(Case):
         self.assertTrue(f.exists())
 
     def test_one_left_by_a_killed_run_is_replaced_within_the_hooks_time_limit(self):
-        self.put("a.txt"), self.run_tool("init"), self.put(".agent-folders/lock", "1")
+        self.put("a.txt"), self.run_tool("init"), self.put(".archiver/lock", "1")
         start = time.time()
         self.run_tool("update")
         self.assertLess(time.time() - start, 18)
@@ -319,7 +319,7 @@ class Lock(Case):
 class DamagedRecords(Case):
     def test_the_wrong_kind_of_value_is_rebuilt_too(self):
         self.put("a.txt"), self.run_tool("init"), self.run_tool("describe", "a.txt", "Lease")
-        f = self.root / ".agent-folders/state.json.gz"
+        f = self.root / ".archiver/state.json.gz"
         for bad in ({"files": []}, {"files": {"a.txt": 3}}, [], {"indexes": None}):
             f.write_bytes(gzip.compress(json.dumps(bad).encode()))
             self.run_tool("update")
@@ -327,7 +327,7 @@ class DamagedRecords(Case):
 
     def test_check_and_find_leave_them_where_they_are(self):
         self.put("a.txt"), self.run_tool("init")
-        (self.root / ".agent-folders/state.json.gz").write_bytes(b"junk")
+        (self.root / ".archiver/state.json.gz").write_bytes(b"junk")
         before = self.snapshot()
         self.run_tool("check"), self.run_tool("find", "hello")
         self.assertEqual(self.snapshot(), before)

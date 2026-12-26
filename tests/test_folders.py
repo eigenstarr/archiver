@@ -11,7 +11,7 @@ import urllib.parse
 import zipfile
 
 TOOL = pathlib.Path(__file__).parent.parent / "bin" / "folders"
-MARK = "<!-- agent-folders: this list keeps itself up to date. Edited lines are kept. -->"
+MARK = "<!-- archiver: this list keeps itself up to date. Edited lines are kept. -->"
 
 
 class Case(unittest.TestCase):
@@ -306,7 +306,7 @@ class Read(Case):
 class Records(Case):
     def test_a_text_search_of_the_folder_does_not_hit_our_records(self):
         self.put("a.txt", "Acme\nsecond"), self.run_tool("init")
-        hits = [p for p in (self.root / ".agent-folders").rglob("*") if p.is_file() and b"Acme" in p.read_bytes()]
+        hits = [p for p in (self.root / ".archiver").rglob("*") if p.is_file() and b"Acme" in p.read_bytes()]
         self.assertEqual(hits, [])
 
 

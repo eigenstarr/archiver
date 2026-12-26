@@ -10,7 +10,7 @@ try:
     cwd = pathlib.Path(json.loads(sys.stdin.buffer.read()).get("cwd") or ".").resolve()
 except ValueError:
     cwd = pathlib.Path.cwd()
-root = next((d for d in (cwd, *cwd.parents) if (d / ".agent-folders").is_dir()), None)
+root = next((d for d in (cwd, *cwd.parents) if (d / ".archiver").is_dir()), None)
 if root:
     r = subprocess.run([sys.executable, str(tool), "update"], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
     print(f"""This folder is indexed.

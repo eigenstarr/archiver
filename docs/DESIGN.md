@@ -68,7 +68,7 @@ Company/
     index.md
     notes/acme.md              one note per subject, kept up to date
     work/2026-07-02-acme-renewal/   one folder per task
-  .agent-folders/state.json    the tool's records, hidden, ignored by OKF
+  .archiver/state.json    the tool's records, hidden, ignored by OKF
 ```
 
 `Clients/Acme/index.md`:

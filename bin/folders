@@ -2,7 +2,7 @@
 """folders: keep an index.md in every folder, so AI agents find files without reading them all.
 
 Uses no AI and no network. Never changes, moves or renames your files: it writes only
-index.md files, a section in AGENTS.md, and its own records in .agent-folders/.
+index.md files, a section in AGENTS.md, and its own records in .archiver/.
 
   folders init [DIR]                       set up a folder; prints a worklist for the agent
   folders find WORDS                       files about something, searching inside Word and PDF files too
@@ -36,11 +36,11 @@ import unicodedata
 import urllib.parse
 import zipfile
 
-HOME = ".agent-folders"
+HOME = ".archiver"
 STATE = HOME + "/state.json.gz"  # packed, so that text searches of the folder skip it
 INDEX = "index.md"
-MARK = "<!-- agent-folders: this list keeps itself up to date. Edited lines are kept. -->"
-START, END = b"<!-- agent-folders:start -->", b"<!-- agent-folders:end -->"
+MARK = "<!-- archiver: this list keeps itself up to date. Edited lines are kept. -->"
+START, END = b"<!-- archiver:start -->", b"<!-- archiver:end -->"
 OURS = re.compile(re.escape(START) + rb"(.*?)" + re.escape(END) + rb"(?:\r?\n)?", re.S)
 CHANGED = "(changed since described)"
 WAITING = "Not here yet"  # the section for lines about files that have not arrived, or were typed ahead of time
@@ -763,7 +763,7 @@ def find_root(start="."):
     for d in (p, *p.parents):
         if (d / HOME).is_dir():
             return d
-    sys.exit("No agent-folders setup here. Run: folders init")
+    sys.exit("No Archiver setup here. Run: folders init")
 
 
 # ---------------------------------------------------------------- reports

@@ -97,7 +97,7 @@ class ThingsThatOnlyLookLikeFolders(Case):
     def test_init_inside_a_setup_is_refused(self):
         self.put("s/a.txt"), self.run_tool("init")
         self.assertIn("already", self.run_tool("init", "s", ok=False).lower())
-        self.assertFalse((self.root / "s/.agent-folders").exists())
+        self.assertFalse((self.root / "s/.archiver").exists())
 
 
 @unittest.skipIf(os.name == "nt", "needs POSIX files")
@@ -218,16 +218,16 @@ class NothingIsLost(Case):
     def test_broken_or_missing_records_are_rebuilt_from_the_indexes(self):
         self.put("a.txt", "text"), self.put("b.txt", "other"), self.run_tool("init"), self.run_tool("describe", "a.txt", "Contract", "in force")
         with self.subTest("broken"):
-            (self.root / ".agent-folders/state.json.gz").write_bytes(b"garbage")
+            (self.root / ".archiver/state.json.gz").write_bytes(b"garbage")
             self.run_tool("update")
             self.assertIn("* [Contract](a.txt) - in force\n* [other](b.txt)", self.index())
         with self.subTest("missing"):
-            shutil.rmtree(self.root / ".agent-folders")
+            shutil.rmtree(self.root / ".archiver")
             self.run_tool("init"), self.run_tool("update")
             self.assertIn("* [Contract](a.txt) - in force\n* [other](b.txt)", self.index())
 
     def test_undo_works_after_the_records_are_gone(self):
-        self.put("a.txt"), self.run_tool("init"), shutil.rmtree(self.root / ".agent-folders"), self.run_tool("undo")
+        self.put("a.txt"), self.run_tool("init"), shutil.rmtree(self.root / ".archiver"), self.run_tool("undo")
         self.assertEqual([p.name for p in self.root.iterdir()], ["a.txt"])
 
     def test_undo_removes_folders_it_made_that_are_still_empty(self):

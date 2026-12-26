@@ -1,7 +1,7 @@
 {
-  "name": "agent-folders",
-  "owner": { "name": "agent-folders contributors" },
+  "name": "archiver",
+  "owner": { "name": "Archiver contributors" },
   "plugins": [
-    { "name": "agent-folders", "source": "./", "description": "An index in every folder, so agents find files without reading them all." }
+    { "name": "archiver", "source": "./", "description": "An index in every folder, so agents find files without reading them all." }
   ]
 }

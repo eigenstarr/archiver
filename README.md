@@ -1,8 +1,8 @@
-<p align="center"><img src="docs/images/hero.png" alt="agent-folders: an index in every folder, so your AI agent finds the right file without reading them all. The picture shows an index card for a client folder, listing which contract is in force and which is replaced." width="100%"></p>
+<p align="center"><img src="docs/images/hero.png" alt="Archiver: an index in every folder, so your AI agent finds the right file without reading them all. The picture shows an index card for a client folder, listing which contract is in force and which is replaced." width="100%"></p>
 
 Point an AI agent at a real folder and it opens file after file to work out which `contract_final` counts. Next session, it does it all again.
 
-agent-folders is a set of skills that teaches Claude to keep an `index.md` in every folder and a short header on every file it makes. Your own files are never moved, renamed or edited.
+Archiver is a set of skills that teaches Claude to keep an `index.md` in every folder and a short header on every file it makes. Your own files are never moved, renamed or edited.
 
 ## What it saves
 
@@ -23,7 +23,7 @@ In Claude Code:
 
 ```
 /plugin marketplace add eigenstarr/archiver
-/plugin install agent-folders@agent-folders
+/plugin install archiver@archiver
 ```
 
 Then open a folder and ask:
