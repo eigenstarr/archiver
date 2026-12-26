@@ -30,15 +30,24 @@ PROMPT = """{q}
 The files are in the current folder. Today is {today}. Finish with one line that starts with "ANSWER:" and holds only the short answer, or "ANSWER: NOT FOUND" if the files don't say."""
 
 
-def agent(prompt, cwd, model, plugin, today, timeout=900):
-    """One headless session. Returns what it said and what it used."""
+PRIVATE = os.environ.get("PRIVATE_TMP") == "1"  # agents leave notes and scripts in /tmp, where a later session could find them
+COPIES = "/var/tmp" if PRIVATE else None  # where the copies of the folder go
+ALONE = ["unshare", "--mount", "sh", "-c", 'mount -t tmpfs tmpfs /tmp && exec "$@"', "sh"]  # an empty /tmp of its own. Linux, as root
+
+
+def agent(prompt, cwd, model, plugin, today, timeout=900, extra=(), env=()):
+    """One headless session. Returns what it said and what it used. extra and env are for a rival's own set-up."""
     cmd = ["claude", "-p", prompt, *(["--model", model] if model else []), "--setting-sources", "project", "--strict-mcp-config", "--tools", TOOLS,
            "--allowedTools", TOOLS, "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
     if plugin:
         cmd += ["--plugin-dir", str(REPO)]
+    cmd += extra
+    env = {**os.environ, "FOLDERS_TODAY": today, **dict(env)}
+    if PRIVATE:
+        cmd, env["TMPDIR"] = ALONE + cmd, "/tmp"
     t = time.time()
-    p = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, env={**os.environ, "FOLDERS_TODAY": today})
-    context, tools, skills, steps, final, msgs = 0, collections.Counter(), [], [], None, {}
+    p = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, env=env)
+    context, tools, skills, steps, final, msgs, servers = 0, collections.Counter(), [], [], None, {}, {}
     for line in p.stdout.splitlines():
         try:
             d = json.loads(line)
@@ -51,15 +60,17 @@ def agent(prompt, cwd, model, plugin, today, timeout=900):
             for c in d["message"]["content"]:
                 if c["type"] == "tool_use":
                     tools[c["name"]] += 1
-                    steps.append(f"{c['name']}: " + str(c["input"].get("command") or c["input"].get("file_path") or c["input"].get("pattern") or c["input"].get("skill") or "")[:300])
+                    steps.append(f"{c['name']}: " + str(c["input"].get("command") or c["input"].get("file_path") or c["input"].get("pattern") or c["input"].get("skill") or c["input"].get("query") or "")[:300])
                     if c["name"] == "Skill":
                         skills.append(c["input"].get("skill"))
+        elif d.get("subtype") == "init" and d.get("mcp_servers"):
+            servers = {"servers": {m["name"]: m["status"] for m in d["mcp_servers"]}}
         elif d.get("type") == "result":
             final = d
     if not final or final.get("is_error"):
         raise RuntimeError((p.stderr or p.stdout)[-400:])
     return dict(text=final.get("result") or "", context=context, output=final["usage"]["output_tokens"], cost=final["total_cost_usd"],
-                turns=final["num_turns"], seconds=round(time.time() - t, 1), tools=dict(tools), skills=skills, steps=steps)
+                turns=final["num_turns"], seconds=round(time.time() - t, 1), tools=dict(tools), skills=skills, steps=steps, **servers)
 
 
 def short(text):
@@ -69,7 +80,7 @@ def short(text):
 
 def one(job, a, key):
     name, folder, plugin, q, rep = job
-    with tempfile.TemporaryDirectory(prefix="run-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="run-", dir=COPIES) as tmp:
         work = pathlib.Path(tmp) / "Company"
         shutil.copytree(folder, work)  # copy2 keeps modification times
         for attempt in range(3):
@@ -114,7 +125,7 @@ def main():
         plugin = folder.endswith("+plugin")
         jobs += [(name, folder.removesuffix("+plugin"), plugin, q, rep) for q in qs for rep in range(a.reps) if (name, q["id"], rep) not in done]
     random.Random(1).shuffle(jobs)  # so no version always runs first
-    with tempfile.TemporaryDirectory() as empty:
+    with tempfile.TemporaryDirectory(dir=COPIES) as empty:
         i = agent("Reply with just the word done.", empty, a.model, False, a.date)
     idle = i["context"] + i["output"]
     with cf.ThreadPoolExecutor(a.jobs) as pool, out.open("w") as f:
