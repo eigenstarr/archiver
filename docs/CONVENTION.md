@@ -77,5 +77,5 @@ Only files that are easy to get wrong are read and described up front: several v
 - In a git repository, each `index.md` is committed like any other file. Look through them before you publish the folder. The script's records are left out.
 - Apps, disk images, photo libraries, `node_modules` and the like are listed as one thing and never written into. A folder with source code is not one of them: it gets indexes like any other.
 - If you type a second line about a file that already has one, yours is kept above the list.
-- What the script can't read, such as scans, is listed as `not read` until someone describes it. Charts and pictures inside Office files are missed without a warning.
+- What the script can't read, such as scans, is listed as `not read` until someone describes it. Pictures inside Office files are missed without a warning.
 - `folders undo` takes out what the script added. Sections that you or an agent wrote are kept, and so are lines you reworded and folders you asked for. `folders undo --all` takes the sections and lines out too.

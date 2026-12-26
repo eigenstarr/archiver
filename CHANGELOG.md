@@ -10,7 +10,10 @@ Comparing Archiver with other tools showed what 0.1.0 got wrong. This version fi
 - Emails: encoded text, subjects and attachments are read. An attachment that can't be read is named.
 - Word files: page headers and footers, footnotes and comments are read. Text that was deleted with tracked changes no longer counts.
 - PowerPoint: speaker notes are read, and slides come in the right order.
-- OpenDocument text: page headers and footers are read.
+- OpenDocument: slides are read too, and page headers and footers in texts.
+- Tables in Word, PowerPoint, OpenDocument, emails, web pages and PDFs keep their empty cells, so a sum stays under its heading.
+- The numbers of clauses in Word files are read, so "clause 11.2" can be found. Where a number can't be told for certain, it is left out and Claude is told.
+- Charts: titles and names are read, and Claude is told that the figures aren't.
 - Searching ignores accents: `gultig` finds "Gültig".
 - Older Office and Outlook files (`.doc`, `.xls`, `.ppt`, `.msg`) still can't be read. Now you are told so, and what to do about it.
 

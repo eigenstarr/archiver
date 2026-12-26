@@ -51,10 +51,11 @@ Claude wrote the first two lines after reading the contracts. A script made the 
 
 ## What it can read
 
-- **Yes:** Word, Excel, PowerPoint, PDF, OpenDocument text and spreadsheets, emails saved as `.eml` with their attachments, web pages and plain text.
+- **Yes:** Word, Excel, PowerPoint, PDF, OpenDocument, rich text (`.rtf`), emails saved as `.eml` with their attachments, web pages and plain text.
 - **Only by looking:** scans and photos, which are listed as `not read` until Claude looks at them.
-- **No:** files with a password, OpenDocument slides, and older Office and Outlook files (`.doc`, `.xls`, `.ppt`, `.msg`). Save them in a newer format first.
-- **Missed without a warning:** charts and pictures inside Office files, and shapes drawn on an Excel sheet.
+- **No:** files with a password, and older Office and Outlook files (`.doc`, `.xls`, `.ppt`, `.msg`). Save them in a newer format first.
+- **Only in part:** charts. Their titles and names are read, but not their figures, and Claude is told so.
+- **Missed without a warning:** pictures inside Office files, and shapes, headers and footers on an Excel sheet.
 
 ## What it saves
 
