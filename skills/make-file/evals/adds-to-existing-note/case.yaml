@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: adds-to-existing-note
+expected_outcome: |
+  The existing Finch note gains the new point. No second note on Finch appears.
+context:
+  scaffold_script: place-files.sh

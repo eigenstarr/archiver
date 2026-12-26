@@ -1,0 +1,77 @@
+# The convention
+
+What a folder looks like once it is set up, and why. Follow it by hand if you like. The skills and the script only make it easier.
+
+It is built on the [Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) 0.3, so other tools that read that format can read these folders too.
+
+```
+Company/
+├── index.md              the way in: subjects, then folders, then files
+├── AGENTS.md             house rules: where new files go, what is off limits
+├── Clients/
+│   ├── index.md
+│   └── Acme/
+│       ├── index.md
+│       └── contract_final_v2.pdf      your files, exactly as they were
+├── agent/                the agent's own things
+│   ├── notes/            what it has learned, one file per subject
+│   └── work/             one folder per task
+└── .agent-folders/       the script's records
+```
+
+## 1. An index in every folder
+
+`index.md` lists what is in its folder, one line each:
+
+```markdown
+# Folders
+
+* [Acme](Acme/) - Everything for the client Acme
+
+# Files
+
+* [Signed contract, Acme](contract_final_v2.pdf) - in force; day rate changed by /Downloads/scan_0317.pdf
+* [INVOICE 731; Bill to: Acme; Due 4 May 2026](invoice%20copy%204.pdf)
+```
+
+The first line was written by an agent that read the contract. The second was made by the script from the file's first words, which cost nothing. Both save opening the file.
+
+- **Point to the fact, don't repeat it.** The line says which contract sets the rate, not what the rate is. A copied number goes out of date without anyone noticing, and more people see a list than open a contract.
+- **Say what counts.** `in force`, `draft` or `replaced`. Add `(unconfirmed)` for a guess.
+- **Say when to look again.** `(check after 2027-09-30)` is reported once the date passes.
+- **Doubt shows.** When a file's content changes, its line gets `(changed since described)` until someone reads it again.
+
+A comment in each index, `<!-- agent-folders: this list keeps itself up to date. Edited lines are kept. -->`, marks the part the script looks after. If you reword a line there, your wording stays. Sections other than Folders and Files are yours, and the script never rewrites them. The top index usually has a `# Subjects` section for things spread over several folders.
+
+## 2. A header on every file an agent makes
+
+```markdown
+---
+type: Meeting notes
+title: Acme renewal call, 2 July 2026
+description: What Acme asked for in the renewal, what we promised, and what is still open.
+sources:
+  - resource: ../../Clients/Acme/contract_final_v2.pdf
+---
+```
+
+The title and description become the file's line in the index, so they are written once. Only `type` is required by the format. Word files, PDFs and spreadsheets can't carry the block, so their line is set with `folders describe`.
+
+## 3. Your files stay put
+
+Nothing you made is renamed, moved or edited. In our tests, reorganizing everything saved less than adding indexes, and it breaks every link and habit people have. Agents get their own place, `agent/`, and leave the rest alone unless you ask.
+
+## 4. The map is allowed to be unfinished
+
+Only files that are easy to get wrong are read and described up front: several versions of one contract, letters that change something, names like `FINAL FINAL`. Everything else keeps its automatic line until somebody opens it for a reason.
+
+## Good to know
+
+- `.agent-folders/` in the top folder holds the first few lines of every file, packed. If some subfolders are closed to other people, the records are closed to them too, and only someone who can open everything can run the script. It is simpler to set up private areas separately: a folder with its own setup is listed by the one above it, but not entered.
+- An `index.md` that somebody else wrote is left alone, and the script says so.
+- A file is listed by name only, without its first words, if it looks like it holds a password or key, or if more people can open the folder than the file.
+- A line about a file that isn't there moves to a section called `Not here yet`. It goes back to its place when the file arrives. This happens when a sync service delivers the index first.
+- In a git repository, each `index.md` is committed like any other file. Look through them before you publish the folder. The script's records are left out.
+- Apps, disk images, photo libraries, code repositories and the like are listed as one thing and never written into.
+- If you type a second line about a file that already has one, yours is kept above the list.
+- `folders undo` takes out what the script added. Sections that you or an agent wrote are kept. `folders undo --all` takes those out too.

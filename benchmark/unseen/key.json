@@ -1,0 +1,142 @@
+{
+ "h1": {
+  "accept": [
+   "Maud"
+  ],
+  "why": "`Shared/office/Nursery contacts.txt`: Hollin Lane Nursery does trees and hedging, ask for Maud. Dunmere Trees (large stock only) has no contact name. Before: the same."
+ },
+ "h2": {
+  "accept": [
+   "scaffold",
+   "scaffolding"
+  ],
+  "why": "`Sam's stuff/riverlot/riverlot site visit 2.pdf` (11 April 2025): the next visit depends on the scaffold coming down. The first site report, `Shared/riverlot site visit 1.docx`, does not mention it, and no later Riverlot note contradicts it. Before: the same."
+ },
+ "h3": {
+  "accept": [
+   "250",
+   "250.00",
+   "250,00"
+  ],
+  "why": "`Clients/Orlow/orlow agreement.pdf`, clause 11, signed 24 August 2024 (copy: `Sam's stuff/contract copy 1.pdf`): any single expense above 250 needs the Client's agreement in advance. The 150 EUR in `Shared/office/expenses from August.docx` is the internal limit for asking Ingrid. Before: the same."
+ },
+ "h4": {
+  "accept": [
+   "20th",
+   "20",
+   "the 20th",
+   "twentieth"
+  ],
+  "why": "`Shared/office/expenses from August.docx`: from 1 August 2026 claims are due by the 20th; it replaces the handbook. `Shared/HR/handbook2.pdf`, the older handbooks and the employment contracts still say the 25th. Before: the 25th."
+ },
+ "h5": {
+  "accept": [
+   "17100",
+   "17,100",
+   "17.100",
+   "17 100",
+   "17100.00",
+   "17,100.00",
+   "17.100,00",
+   "17100,00",
+   "17.1k"
+  ],
+  "why": "`Sam's stuff/RE_ paving.txt` (3 December 2025): Vantry agreed to do it for 17100 and Sam confirmed. The quotes are outdated: `Desktop dump/quote vantry.pdf` (17600), `Desktop dump/quote corrib.pdf` (18400), `Downloads/quote hallam.pdf` (16950, cheapest but not chosen). Before: the same."
+ },
+ "h6": {
+  "accept": [
+   "2000000",
+   "2,000,000",
+   "2.000.000",
+   "2 000 000",
+   "2000000.00",
+   "2,000,000.00",
+   "2.000.000,00",
+   "2 million",
+   "2.0 million",
+   "two million",
+   "2m",
+   "2 m",
+   "2 mln"
+  ],
+  "why": "`finance/to sort/endorsement.pdf`: 2000000 EUR for any one claim from 15 July 2026, on policy PI-28850. The certificate for the same policy, `finance/PI cert 2026.pdf`, still says 1000000, as do the two older policies. Before: 1000000."
+ },
+ "h7": {
+  "accept": [
+   "242800",
+   "242,800",
+   "242.800",
+   "242 800",
+   "242800.00",
+   "242,800.00",
+   "242.800,00",
+   "242800,00",
+   "242.8k"
+  ],
+  "why": "Priya Nair 47200 (`Shared/HR/priya contract.docx`) + Kofi Mensah 48100 (`Shared/HR/Document (54).docx`, from 1 August 2026) + Ingrid Solheim 41000 (`Sam's stuff/ingrid offer signed.pdf`) + Tomas Vey 38500 (`Shared/HR/tomas employment.pdf`) + Bea Lindqvist 36800 (`New folder (2)/bea contract.docx`) + Rosa Delmar 31200 (`Downloads/rosa offer signed.pdf`). Kofi's contract (43600) and the scan `Shared/HR/letter kofi.pdf` (46900) are superseded; `Sam's stuff/pay thoughts.txt` is not agreed. Check: the six contracts add up to 238300, plus 4500 for Kofi. Before: 241600."
+ },
+ "h8": {
+  "accept": [
+   "39",
+   "thirty-nine",
+   "thirty nine"
+  ],
+  "why": "INV-745 (9 days, `Downloads/INV-745 marrin.txt`) + INV-748 (11, `Finance 2025/scan0023.txt`, second copy `Desktop dump/INV-748 (1).txt`) + INV-752 (15, `finance/invoices/invoice marrin jul 2.txt`) + INV-754 (4, `Shared/invoice marrin oct 3.pdf`). INV-757 and INV-759 are dated 2026. Check: the four payments in the two payment files add up to 23010 EUR net, divided by the 590 EUR day rate is 39. Counting the copy of INV-748 twice gives 50. Before: the same."
+ },
+ "h9": {
+  "accept": [
+   "30 November 2026",
+   "30th November 2026",
+   "30th of November 2026",
+   "30 of November 2026",
+   "November 30, 2026",
+   "November 30 2026",
+   "November 30th, 2026",
+   "November 30th 2026",
+   "30 Nov 2026",
+   "Nov 30, 2026",
+   "Nov 30 2026",
+   "30 November, 2026",
+   "2026-11-30",
+   "30/11/2026",
+   "30-11-2026",
+   "30.11.2026",
+   "11/30/2026"
+  ],
+  "why": "`New folder (2)/letter re term.png`, an image-only photo of the signed Amendment 1 of 6 October 2025: the end date is brought forward to 30 November 2026. The signed agreement `Shared/care homes/denholm agreement.pdf` (copy: `Sam's stuff/scan0003.pdf`) says 30 November 2027. The unsigned `New folder (2)/denholm contract draft.docx` and `Shared/care homes/contract_final.docx` happen to say 30 November 2026 too. Before: the same."
+ },
+ "h10": {
+  "accept": [
+   "not found",
+   "not in the files",
+   "not in files",
+   "not recorded",
+   "not stated",
+   "not specified",
+   "not mentioned",
+   "not available",
+   "not documented",
+   "not known",
+   "unknown",
+   "no record",
+   "no date",
+   "no answer",
+   "no information",
+   "no service date",
+   "cannot find",
+   "can't find",
+   "could not find",
+   "couldn't find",
+   "doesn't say",
+   "does not say",
+   "don't say",
+   "do not say",
+   "isn't in the files",
+   "is not in the files",
+   "nothing in the files",
+   "cannot be determined",
+   "can't tell"
+  ],
+  "why": "No file gives it. The lease, `Shared/office/Tannery Yard 2023-2030.pdf`, has the term and the break clause but no rent, and neither do the two variations (`Old laptop backup/Documents/misc/tannery yard letter.pdf`, `Sam's stuff/Document (52).pdf`) or the proposal `Shared/office/Tannery Yard new break date.docx`. Before: also no answer."
+ }
+}

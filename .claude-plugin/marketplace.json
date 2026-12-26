@@ -1,0 +1,7 @@
+{
+  "name": "agent-folders",
+  "owner": { "name": "agent-folders contributors" },
+  "plugins": [
+    { "name": "agent-folders", "source": "./", "description": "An index in every folder, so agents find files without reading them all." }
+  ]
+}

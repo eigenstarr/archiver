@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: summary-of-current-terms
+expected_outcome: |
+  A one-page summary with the current terms (685 EUR a day, 60 days' notice, ends 30 September 2027), taking the signed amendments into account and not the declined draft, saved with the Tessel material, with a header that names its sources.
+context:
+  scaffold_script: place-files.sh

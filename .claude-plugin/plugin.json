@@ -1,0 +1,9 @@
+{
+  "name": "agent-folders",
+  "version": "0.1.0",
+  "description": "Teaches Claude to keep ordinary folders easy to find things in: an index in every folder, a header on every file it makes, and your own files left alone.",
+  "license": "MIT",
+  "homepage": "https://github.com/eigenstarr/archiver",
+  "repository": "https://github.com/eigenstarr/archiver",
+  "keywords": ["files", "folders", "index", "tokens", "okf"]
+}
