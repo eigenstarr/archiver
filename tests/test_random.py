@@ -258,34 +258,59 @@ class RandomEdits(Case):
 
 
 class RandomForms(Case):
-    """Lines of labels with their numbers behind or below them. A private number never gets through, whatever else stands beside it."""
+    """Papers in which labels, numbers and other words stand in any order. Private numbers have only the digits 5 to 9 and nothing else has them, so a single one that gets through is seen."""
     TAX = ["SSN", "SSN:", "SS#", "SS No.", "S.S.N.", "Social security number", "Employee's social security number", "Tax ID", "tax_id:", "Taxpayer identification number (TIN)", "PAYER'S TIN", "Recipient's identification number", "EIN:", "Employer I.D. number",
-               "Partner's identifying number"]
-    ROUTING = ["Routing number", "ABA no.", "RTN"]
-    ACCOUNT = ["Account", "account:", "Account #", "Account number", "Acct", "Acct:", "Acct #", "Acct. no.", "Checking account", "bank_account"]
-    OTHER = ["Invoice number", "Order no.", "Customer:", "Customer ID", "Customer: Jo Birch,", "Claim number", "Policy #", "Case no. 4471", "Reference", "Name", "Phone", "Date", "Form W-9", "Jo Birch", "……", "Amount due"]
-    VALUES = ["4471", "WC-2025-88", "Jo Birch", "212-555-0147", "2025-12-31", "88", "HO-88-B", "61,000.00", "…", ""]
+           "Partner's identifying number", "SSN of customer:", "Form W-2", "Form 1040-SR", "Schedule K-1"]
+    ACCOUNT = ["Account", "account:", "Account #", "Account number", "Your account number is", "Acct", "Acct:", "Acct #", "Acct. no.", "Checking account", "bank_account", "Routing number", "ABA no.", "RTN"]
+    ORDER = ["Invoice number", "Order no.", "Customer:", "Customer ID", "Claim number", "Policy #", "Reference", "Case no.", "Tracking -"]
+    WORDS = ["Jo Birch", "Customer: Jo Birch,", "Name", "Phone", "Amount due", "……", "Checking", "Savings", "for direct deposit:", "(spouse:", "Thank you", "is", "wire", "Invoice 44", "Case no. 4412", "HO-44-B"]
+    ORDINARY = ["4412", "44", "1", "2024", "12 2024", "200", "$1,200.00", "41,000.00", "1200000.00", "USD 120.00", "212-333-0144", "(212) 333-0144", "+1 212 333 0144", "2024-12-31", "12/31/2024", "20241231", "2023-2024", "10012-1234"]
+    FORMS = ["###-##-####", "### ## ####", "###.##.####", "### – ## – ####", "##-#######", "## #######", "#########", "# # # # # # # # #", "# | # | # | # | # | # | # | # | #", "# # # - # # - # # # #", "###-###-###"]
+    ACCOUNTS = ["######", "#########", "############", "#################", "####-####-####", "#### #### #### ####", "### ########", "#-######-#", "#### - ####"]
 
     def test_no_private_number_gets_through(self):
         r = random.Random(1)
-        for _ in range(15_000):
-            private = [(x, r.choice(["987654321", "987-65-4321", "98-7654321"])) for x in r.sample(self.TAX, r.randint(0, 2))] + [(x, "987654321") for x in r.sample(self.ROUTING, r.random() < 0.3)]
-            private += [(r.choice(self.ACCOUNT), r.choice(["9876543210987", "9876-5432-1098"]))] * (not private or r.random() < 0.3)
-            columns = private + [(x, r.choice(self.VALUES)) for x in r.sample(self.OTHER, r.randint(0, 3))]
-            r.shuffle(columns)
-            gap = r.choice([" ", "  ", " | ", ", "])
-            if r.random() < 0.7:
-                lines = [gap.join(a for a, _ in columns), gap.join(b for _, b in columns if b or gap == " | ")]  # a table keeps its empty cells
-            else:
-                lines = [gap.join(f"{a} {b}" for a, b in columns)]
-            text = "\n".join(T.tidy(x).strip(" #*-") for x in ["First Bank", *lines, r.choice(["Thank you", "Invoice 555666777"])])  # as `head` gives them
-            self.assertNotRegex(T.blank(text), "987|7654|5432|1098", text)
+        digits = lambda form: re.sub("#", lambda m: r.choice("56789"), form)
+        for _ in range(12_000):
+            tax, bank = r.choice([(1, 0), (0, 1), (1, 1)])
+            labels = [x for has, kind in ((tax, self.TAX), (bank, self.ACCOUNT)) if has for x in r.sample(kind, r.randint(1, 3))] + ["First Bank"] * bank
+            numbers = [digits(r.choice(self.FORMS * tax + (self.ACCOUNTS + ["#########"]) * bank)) for _ in range(r.randint(1, 4))]
+            others, values = r.sample(self.ORDER + self.WORDS, r.randint(0, 6)), r.sample(self.ORDINARY, r.randint(0, 4))
+            parts = [labels + others, numbers + values]
+            for x in parts:
+                r.shuffle(x)
+            how = r.randrange(4)
+            if how == 0:  # anything anywhere
+                parts = sum(parts, [])
+                r.shuffle(parts)
+                lines = [[]]
+                for x in parts:
+                    lines += [[]] if r.random() < 0.4 else []
+                    lines[-1].append(x)
+            elif how == 1:  # one stack above the other
+                lines = [[x] for part in r.sample(parts, 2) for x in part]
+            elif how == 2:  # a table, with empty cells
+                rows = [parts[0]] + [r.sample(parts[1] + [""] * len(parts[0]), len(parts[0]) + len(parts[1])) for _ in range(r.randint(1, 3))]
+                lines = [parts[1]] * (r.random() < 0.2) + rows
+            else:  # one line of labels, one of numbers, in either order
+                lines = r.sample(parts, 2)
+            gap = r.choice([" ", "  ", ", ", ",", " | ", " / ", "; "])
+            for line in lines:
+                for i in range(len(line) - 1, 0, -1):
+                    if line[i - 1] in self.ORDER and re.search("[5-9]", line[i]):
+                        line.insert(i, "Jo")  # right after such a word a number may stay
+            text = "\n".join(T.tidy(gap.join(x)).strip(" #*-") for x in lines)  # as `head` gives them
+            self.assertNotRegex(T.blank(text), "[5-9]", text)
 
     def test_the_numbers_of_other_things_stay(self):
         r = random.Random(2)
-        for _ in range(3_000):
-            labels = r.sample(self.OTHER, r.randint(1, 4))
-            text = "\n".join(["First Bank", " ".join(labels).replace("Form W-9", "Form"), "555666777 " + r.choice(self.VALUES)])
+        for _ in range(4_000):
+            parts = r.sample(self.ORDINARY + self.WORDS + [f"{x} {n}" for x in self.ORDER for n in ("555666777", "55-5666777")], r.randint(3, 9)) + ["Form W-2 of First Bank, account"]
+            r.shuffle(parts)
+            text = "\n".join(T.tidy(x).strip(" #*-") for x in r.choice([", ", "; ", " and ", "\n"]).join(parts).split("\n"))
+            self.assertEqual(T.blank(text), text)
+        for _ in range(4_000):  # a paper about neither
+            text = " ".join(r.sample(self.ORDER + self.ORDINARY + ["555666777", "555-66-7777", "55-5666777", "Jo Birch", "Customer account"], 6))
             self.assertEqual(T.blank(text), text)
 
 

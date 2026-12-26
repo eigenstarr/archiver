@@ -249,15 +249,28 @@ class PrivateThings(Case):
         "Customer: Jo Birch, SSN\n987654321": "Customer: Jo Birch, SSN; …", "Claim number Social security number\n987654321": "Claim number Social security number; …",
         "Case no. 4471 Taxpayer identification number\n987654321": "Case no. 4471 Taxpayer identification number; …", "Employee's social security number Case no.\n987654321": "Employee's social security number Case no.; …",
         "Claim number Social security number\nWC-2025-88 987654321": "Claim number Social security number; WC-2025-88 …", "Customer no. PAYER'S TIN RECIPIENT'S TIN\n88 12-3456789 987654321": "Customer no. PAYER'S TIN RECIPIENT'S TIN; 88 … …",
-        "Claim no. 88 SS#\n987654321": "Claim no. 88 SS; …", "Customer: Jo Form W-9\n987654321": "Customer: Jo Form W-9; …", "Customer: Jo, SSN\nClaim 987654321": "Customer: Jo, SSN; Claim …",
+        "Claim no. 88 SS#\n987654321": "Claim no. 88 SS; …", "Customer: Jo Form W-9\n987654321": "Customer: Jo Form W-9; …",
         "Claim number …… Social security number ……\n987654321": "Claim number …… Social security number ……; …", "Customer: Jo Birch, Form W-9 Tax ID…\n987654321": "Customer: Jo Birch, Form W-9 Tax ID…; …",
         "Claim number SSN\n12-3456789 987654321": "Claim number SSN; … …",
         "Form W-9 SSN 987.65.4321.": "Form W-9 SSN ….",
         "Form W-9\n9 8 7\n6 5\n4 3 2 1\nor 1 2 – 3 4 5 6 7 8 9": "Form W-9; …; …; …; or …",
         "Jo SS# 987-65-4321": "Jo SS# …", "Jo SS No. 987654321": "Jo SS No. …", "Jo S.S.N. 987-65-4321": "Jo S.S.N. …", "Jo S.S. No. 987-65-4321": "Jo S.S. No. …", "Employer I.D. number 12-3456789": "Employer I.D. number …", "FormW-2 Jo 987-65-4321": "FormW-2 Jo …",
         "Form 1120S for Alder LLC, 12-3456789": "Form 1120S for Alder LLC, …",
+        "SSNs: Jo 987654321, Al 876543219": "SSNs: Jo …, Al …", "Employee SSN 987654321 Employer 123456780": "Employee SSN … Employer …", "SSN: 987654321 (spouse: 876543219)": "SSN: … (spouse: …)",
+        "Social security number:\nClaim number:\n987654321\nWC-2025-88": "Social security number:; Claim number:; …; WC-2025-88", "SSN of customer: 987654321": "SSN of customer: …", "SSN of the customer 987654321": "SSN of the customer …", "SSN of our customer: 987654321": "SSN of our customer: …",
+        "Social security number of the policy holder: 987654321": "Social security number of the policy holder: …", "Name SSN\nJo Birch 987654321\nAl Moss 876543219": "Name SSN; Jo Birch …; Al Moss …",
+        "Tax IDs: Alder LLC 987654321; Birch LLC 876543219": "Tax IDs: Alder LLC …; Birch LLC …", "987654321 Jo Birch\nTotal 12\nForm W-9": "… Jo Birch; Total 12; Form W-9",
+        "Tax ID on request\nInvoice number\n555666777": "Tax ID on request; Invoice number; …", "Invoice number Tax ID\n555666777 12-3456789": "Invoice number Tax ID; … …", "Tax ID: 12-3456789\n555666777 Main order": "Tax ID: …; … Main order",
+        "Employer ID 12 3456789 or 12.3456789": "Employer ID … or …", "W-9 of Jo 987-654-321, Al 876 543 219": "W-9 of Jo …, Al …", "W-9 987/65/4321": "W-9 …", "W-9 line 100 987-65-4321-01": "W-9 line 100 …-01", "W-9 100 200 987 65 4321": "W-9 …", "W-9 1,987-65-4321": "W-9 1,…",
+        "SSN 9 8 7 6 5 4 3 2 1 2025": "SSN … 2025", "SSN 9 8 7 6 5 4 3 2 1 8 7 6 5 4 3 2 1 9": "SSN …", "Invoice 88 987654321 Form W-9": "Invoice 88 … Form W-9", "Form W-9 987654321 USD 12.00": "Form W-9 … USD 12.00",
         "Schedule K-1 (Form 1065)\nPartner's identifying number\n123-45-6789": "Schedule K-1 (Form 1065); Partner's identifying number; …"}
     BANKS = {
+        "First Bank\nRouting numbers: ACH 021000021, wire 876543219": "First Bank; Routing numbers: ACH …, wire …", "First Bank\nAccount number:\nCustomer number:\n000123456789\n4471": "First Bank; Account number:; Customer number:; …; 4471",
+        "First Bank\nYour account number is 000123456789.": "First Bank; Your account number is ….", "First Bank\nAccount number for direct deposit: 000123456789": "First Bank; Account number for direct deposit: …", "First Bank\nAccount: Checking 000123456789": "First Bank; Account: Checking …",
+        "First Bank\nAccount number\nChecking 000123456789\nSavings 000987654321": "First Bank; Account number; Checking …; Savings …", "Account number: Routing number: 021000021\n000123456789": "Account number: Routing number: …; …",
+        "First Bank\nCustomer account 000123456789": "First Bank; Customer account …", "First Bank\nAccount number of the customer: 000123456789": "First Bank; Account number of the customer: …", "000123456789\nJo Birch\nFirst Bank\nYour account": "…; Jo Birch; First Bank; Your account",
+        "First Bank\nAccount Phone Opened\n0001-2345-6789 212-555-0147 2025-12-31": "First Bank; Account Phone Opened; … 212-555-0147 2025-12-31", "First Bank account 021000021 0001 2345 6789 61,000.00": "First Bank account … 61,000.00",
+        "First Bank account 0001 2345 6789 0123 4567": "First Bank account …", "First Bank account 000123456789 USD 1,250.00": "First Bank account … USD 1,250.00", "First Bank account 000123456789 USD": "First Bank account … USD", "First Bank account 000123 - 456789": "First Bank account …",
         "First Bank\nCustomer ID 4471 account #\n000123456789": "First Bank; Customer ID 4471 account; …", "First Bank\nCustomer ID 4471 Acct #\n000123456789": "First Bank; Customer ID 4471 Acct; …",
         "First Bank\nCustomer: Jo Birch, account:\n000123456789": "First Bank; Customer: Jo Birch, account:; …", "First Bank\nCustomer: Jo Birch, Acct:\n000123456789": "First Bank; Customer: Jo Birch, Acct:; …",
         "First Bank statement\nCustomer # account #\n4471 000123456789": "First Bank statement; Customer # account; …", "First Bank statement\nCustomer # Acct #\n4471 000123456789": "First Bank statement; Customer # Acct; …",
@@ -271,10 +284,10 @@ class PrivateThings(Case):
         "First Bank\nAcct #: 0001-2345-6789": "First Bank; Acct #: …", "Savings\nAccount number\n000123": "Savings; Account number; …", "bank_account: 2012 34 5678": "bank_account: …",
         "Checking account no. 1234 5678 9012 34567": "Checking account no. …", "Deposit to account number (checking): 000123456789": "Deposit to account number (checking): …"}
     TABLES = {"Name,SSN;Jo Birch,123456789;Al Moss,987654321": "Name | SSN; Jo Birch | …; Al Moss | …", "SSN,123-45-6789": "SSN | …", "Tax ID,Jo;123456789,x": "Tax ID | Jo; … | x",
-              "Bank,Routing,Account;First,021000021,000123456789": "Bank | Routing | Account; First | … | …", "Invoice,Tax ID;555666777,123456789": "Invoice | Tax ID; 555666777 | …",
+              "Bank,Routing,Account;First,021000021,000123456789": "Bank | Routing | Account; First | … | …", "Invoice,Tax ID;555666777,123456789": "Invoice | Tax ID; … | …",
               "Name,ein;Alder,12-3456789": "Name | ein; Alder | …",
-              "Name,Phone,SSN;Jo,,123456789;,,987654321": "Name | Phone | SSN; Jo | | …; | | …", "Name,SSN,Note;Jo,123456789,;Al,987654321,x": "Name | SSN | Note; Jo | …; Al | … | x", "One,Two;SSN,Name;123456789,Jo": "One | Two; SSN | Name; … | Jo"}
-    DIGITS = "987|5678|54321|9 8 7|3 2 1|3 4 5|4321|123.?45|6789|3456|021000021|000123|0001"
+              "Name,Phone,SSN;Jo,,123456789;,,987654321": "Name | Phone | SSN; Jo | | …; | | …", "Name,SSN,Note;Jo,123456789,;Al,987654321,x": "Name | SSN | Note; Jo | …; Al | … | x", "One,Two;SSN,Name;123456789,Jo": "One | Two; SSN | Name; … | Jo", "SSN,987,65,4321": "SSN | …"}
+    DIGITS = "987|8765|5678|54321|9 8 7|3 2 1|3 4 5|4321|123.?45|6789|3456|021000021|000123|0001"
 
     def test_tax_and_bank_numbers_are_left_out(self):
         texts = {**self.TAXES, **self.BANKS}
@@ -306,7 +319,9 @@ class PrivateThings(Case):
 
     def test_numbers_that_look_like_them_stay(self):
         fine = ["Invoice 123456789", "Order 12-3456789", "Call 212-555-0147", "Springfield 62704-1234", "Customer account 4471 invoice 88", "Form W-2 for Jo, SSN XXX-XX-6789", "1099-NEC 2025", "Part 123-45-6789",
-                "Form W-9 invoice 123456789", "Tax ID on request, order no. 123456789", "Ein Angebot 12-3456789", "Form 1099-NEC Call 212-555-0147, Springfield 62704-1234", "First Bank account 2025-01-15 statement", "Savings account 2024-2025", "Bank account 12 2025", "Bank account 20251231", "Tax ID: 12-3456789\n555666777 Main order", "Tax ID on request\nInvoice number\n555666777", "Invoice number Tax ID\n555666777 12-3456789",
+                "Form W-9 invoice 123456789", "Tax ID on request, order no. 123456789", "Ein Angebot 12-3456789", "Form 1099-NEC Call 212-555-0147, Springfield 62704-1234", "First Bank account 2025-01-15 statement", "Savings account 2024-2025", "Bank account 12 2025", "Bank account 20251231", "Customer: Jo, SSN\nClaim 987654321", "Form W-9\nInvoice no. 555666777, order # 555666778\nCustomer ID: 555666779",
+                "First Bank account\nInvoice no. 555666777, order # 555666778\nCustomer ID: 5556667\nTracking 1Z999AA10123456784", "First Bank account\n1/15 4471 01/31/2025 4471 1,250,000.00 $1250000 US$1250000 1250000.00 USD 1250000 or 1250000 € for 4471", "First Bank account\n31.12.2025 01-15-2025 2024 - 2025",
+                "First Bank account\n+1 212 555 0147, +44 20 7946 0958, 212 555 0147, (212)555-0147, 1-212-555-0147", "Form 1040\nSold for $125000000, 125000000.00 or USD 125,000,000",
                 "First Bank\nAccount number\nCall 212-555-0147 or (212) 555-0147\n212-555-0147\n2025-12-31\nSpringfield 62704-1234", "Form W-9 from 192.168.10.1234 and 192.168.1.20", "Form W-9, version 2.987.65.4321 or 987.65.4321.1", "Form W-2 months 1 2 3 4 5 6 7 8 9 10 11 12", "Bank account? Call 212-555-0147",
                 "Customer account 44710023", "Savings account 1250000.00", "The bank was built in 1987654"]
         for i, text in enumerate(fine):
@@ -314,8 +329,7 @@ class PrivateThings(Case):
         self.run_tool("init")
         for i, text in enumerate(fine):
             with self.subTest(text):
-                want = text.replace("12-3456789", "…") if text.startswith(("Tax ID:", "Invoice number")) else text
-                self.assertEqual("\n".join(self.state()["files"][f"f{i:02}.txt"]["head"]), want)
+                self.assertEqual("\n".join(self.state()["files"][f"f{i:02}.txt"]["head"]), text)
 
     @unittest.skipUnless(shutil.which("pdftotext"), "needs pdftotext")
     def test_pages_whose_labels_and_values_stand_in_columns(self):
@@ -368,7 +382,8 @@ class PrivateThings(Case):
     def test_long_runs_of_digits_take_no_time(self):
         t = tool()
         for text in ("1234 5 " * 30_000, "SSN W-9 bank account " + "1" * 200_000, "SSN W-9 bank account " + "1 " * 100_000, "SSN account routing " * 10_000, "bank account: 12 34 " * 10_000, "123-45-" * 30_000, "SSN | account | 1\n" * 11_000, "SSN " * 25_000 + "| b\n" + "1 | 2\n" * 16_000, "SSN account number bank\n1\n" * 8_000,
-                     "SSN\n" + "123456789\n" * 20_000, "W-9 " + "1 " * 100_000, "SSN account number bank\n" + "123456789 " * 20_000):
+                     "SSN\n" + "123456789\n" * 20_000, "W-9 " + "1 " * 100_000, "SSN account number bank\n" + "123456789 " * 20_000,
+                     "SSN bank account " + " " * 200_000, "SSN bank account order" + " " * 200_000 + "1", "SSN bank account " + "1,234" * 40_000, "SSN bank account " + "100 " * 50_000, "SSN bank account order " + "no. " * 50_000, "SSN bank account " + "20-" * 60_000, "SSN bank account " + "$1." * 60_000, "SSN bank account " + "DE89 3704 " * 20_000):
             start = time.monotonic()
             t.blank(text)
             self.assertLess(time.monotonic() - start, 2, text[:30])
@@ -405,6 +420,14 @@ class PrivateThings(Case):
         for name in ("a.txt", "b.txt", "c.txt", "d.md"):
             self.assertNotIn("987", json.dumps([state["files"][name]["head"], state["files"][name].get("shown")]), name)
 
+    def test_a_number_that_was_taken_out_of_a_file_is_not_left_in_the_records(self):
+        """0.2.0 kept the line before the last one too."""
+        self.put("a.txt", self.W9), self.put("b.txt", "Notes"), self.run_tool("init"), self.as_before(), self.put("a.txt", "Nothing private now"), self.as_before()
+        self.assertIn("987", self.state()["files"]["a.txt"]["was"])
+        self.run_tool("update")
+        self.assertIn("* [Nothing private now](a.txt)\n", self.index())
+        self.assertNotIn("987", self.words())
+
     def test_also_for_a_file_that_moved_or_cannot_be_read_now(self):
         self.run_tool("init"), self.put("a.md", "---\ntitle: SSN 987-65-4321\n---\n"), self.put("b.txt", self.W9), self.put("c.txt", self.W9 + " C"), self.as_before()
         self.move("a.md", "sub/a.md")
@@ -439,9 +462,10 @@ class PrivateThings(Case):
         self.assertEqual(len(re.findall("987", self.index() + self.words())), 2)
 
     def test_the_lines_of_an_index_without_records_are_corrected_too(self):
-        self.run_tool("init"), self.put("a.txt", self.W9), self.as_before()
+        words = "and many other words " * 5
+        self.run_tool("init"), self.put("a.txt", self.W9), self.put("b.txt", f"Jo Birch 987-65-4321\n{words}\nForm W-9"), self.as_before()
         (self.root / ".archiver/state.json.gz").unlink(), self.run_tool("update")
-        self.assertIn("* [Form W-9 SSN: … Jo Birch](a.txt)", self.index())
+        self.assertIn("* [Form W-9 SSN: … Jo Birch](a.txt)\n* [Jo Birch …; and many", self.index())  # the word that tells can stand below what the line has
         self.assertNotIn("987", self.index() + self.words())
 
     def test_ordinary_numbers_are_listed(self):

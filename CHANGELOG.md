@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- US social security, taxpayer, employer, routing and bank account numbers are blanked out in the indexes and in the script's records, where a word near them says what they are. Lines that earlier versions made are corrected at the next update. A line under `Not here yet` is the exception: it keeps its number until its file arrives, because the script can't tell whether a person wrote it. Searching for such a number still finds the file.
+- US social security, taxpayer, employer, routing and bank account numbers are blanked out in the indexes and in the script's records. In a paper about taxes or a bank account, every number that looks like one is blanked, also some ordinary ones. Lines that earlier versions made are corrected at the next update. A line under `Not here yet` is the exception: it keeps its number until its file arrives, because the script can't tell whether a person wrote it. Searching for such a number still finds the file.
 
 ## 0.2.0 - 2026-12-26
 

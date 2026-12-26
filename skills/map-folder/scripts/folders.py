@@ -113,27 +113,28 @@ IBAN = re.compile(r"\b[A-Z]{2}\d\d(?:[ \u00a0]?[A-Z0-9]{4}){2,7}(?:[ \u00a0]?[A-
 OTHER = r"\b(?:order|invoice|tracking|shipment|parcel|reference|ref|serial|customer|policy|claim|case)\b"  # what else has long numbers
 NUMBERED = re.compile(rf"(?i){OTHER}[^\n]{{0,20}}$")
 # Tax and bank numbers of the United States, and the words that tell them from other numbers. A small "ein" or "tin" can be a word like any other.
-FROM, TO, DASH = r"(?<![^\W_])", r"(?![^\W_])", "[ \u00a0]?[-‐‑–−][ \u00a0]?"  # words may be joined_like_this
+FROM, TO, DASH = r"(?<![^\W_])", r"(?![^\W_])", "[-‐‑–−]"  # words may be joined_like_this
 TAX_ID = rf"""{FROM}(?: ssns? | s\.[ ]?s\.(?:[ ]?n\b\.?|(?=[ ]?(?:\#|nos?\b|number))) | ss(?=[ ]?(?:\#|nos?\b|number|\n|\Z)) | itins? | (?-i:F?EINs?|TINs?) | (?:f?ein|tin)(?=[ ]*(?:[:#|\n]|\Z)) | soc(?:ial|\.)?[ _-]?sec(?:urity|\.)
-    | tax[ _-]?payer(?:['’]?s)? | identifying[ _](?:number|no) | (?:tax | (?:fed(?:eral)?|employer|payer|recipient)(?:['’]?s)?(?:[ _](?:fed(?:eral)?|tax))?)[ _-]?(?:i\.?d\.?|identif[a-z]+) ){TO}"""
+    | tax[ _-]?payer(?:['’]?s)? | identifying[ _](?:number|no) | (?:tax | (?:fed(?:eral)?|employer|payer|recipient)(?:['’]?s)?(?:[ _](?:fed(?:eral)?|tax))?)[ _-]?(?:i\.?d\.?s?|identif[a-z]+) ){TO}"""
 TAX_FORM = rf"(?:{FROM}|(?<=form))(?:w[-‐‑–]?(?:2[cg]?|4|9)|k[-‐‑–]1|(?<![$€£.,-])(?:1040|1065|1098|1099|1120)(?![.,]?\d)(?:[-‐‑–]?[a-z]{{1,4}})?){TO}"
 TAX_WORD = re.compile(rf"(?ix) {TAX_ID} | {TAX_FORM}")
-LAST = r"(?![^\W_]|[-‐‑–.]\d)"
-TAX_NUMBER = re.compile(rf"{FROM}(?<!\d[-‐‑–])(?:\d{{3}}(?:{DASH}|[ \u00a0])\d\d(?:{DASH}|[ \u00a0])\d{{4}}|(?<!\d\.)\d{{3}}\.\d\d\.\d{{4}}|\d\d{DASH}\d{{7}}){LAST}")
-BOXED = re.compile(rf"{FROM}(?<!\d[ -])\d(?:[ \n|‐‑–-]{{1,3}}\d(?!\d)){{8}}(?![ ]?\d){TO}")  # a digit to a box
-NINE = rf"{FROM}\d{{9}}{LAST}"
-NINE_LABEL = rf"(?:{TAX_ID}|{FROM}(?:routing|aba|rtn){TO})"
-NINES = re.compile(rf"(?ix) ({NINE_LABEL}(?:(?!{OTHER})[^\d\n]){{0,40}} | {TAX_FORM}[^\w\0]{{0,9}}) ({NINE}(?:(?:[ ,/;&]|and|or){{1,5}}{NINE})*)")
-BANK_WORD = re.compile(rf"(?i){FROM}(?:bank(?:s|ing)?|routing|deposits?|checking|savings|aba){TO}")
-DATE = r"(?:(?:19|20)\d\d(?:(?:[ -]\d\d){1,2}|(?:0\d|1[0-2])[0-3]\d|[ –-](?:19|20)\d\d)|(?:\d\d[ -]){1,2}(?:19|20)\d\d)(?![ -]?\d)"
-PHONE = r"(?:(?:1[ -])?(?:\d{3}[ -]|(?<=\)[ ]))\d{3}[ -]\d{4}|\d{5}-\d{4})"  # or a postcode
-DIGITS = rf"{FROM}(?!{DATE})\d(?:[ \u00a0-]?\d){{5,16}}{LAST}"
-ACCOUNTS = re.compile(rf"""(?ix) ({FROM}(?:account|acct)(?:s?[ _.]*(?:nos?|numbers?){TO})?(?:[ \n:\#.|=-]|\([^()\n]{{0,40}}\)){{0,9}}) ({DIGITS}(?:[ ]?[,/;&][ ]?{DIGITS})*)""")
-# Every label there is, for a number that stands below it: ours, and those of other numbers.
-LABELS = re.compile(rf"""(?ix) (?P<nine>{NINE_LABEL}) | (?P<account>{FROM}(?:account|acct)s?{TO}) | (?P<form>{TAX_FORM}) | (?P<other>{OTHER}[ ]*(?:nos?\b|numbers?\b|id\b|[\#:])|^{OTHER}$)""")
-NINE = re.compile(NINE)
-DIGITS = re.compile(rf"{FROM}(?:{PHONE}{LAST}|{DATE})|({DIGITS})")  # what is no account stays: the group is empty
-BARE = re.compile(r"(?=.*(?:[…\0]|\d\D?\d\D?\d\D?\d\D?\d\D?\d))[\d…\0 \u00a0,/;&|‐‑–-]+")  # a line with numbers and nothing else
+BANK_WORD = re.compile(rf"(?i){FROM}(?:bank(?:s|ing)?|routing|deposits?|checking|savings|aba|rtn){TO}")
+ACCOUNT_WORD = re.compile(rf"(?i){FROM}(?:(?:account|acct)s?|routing|aba|rtn){TO}")
+# In a text with such words every number that can be private goes, wherever it stands: a PDF gives labels and numbers in any order. When in doubt it goes too.
+# Only LABELED and AMOUNT stay, and in a text about a bank also dates, phone numbers and postcodes, which can look like an account.
+JOIN = rf"(?:[ \u00a0]?{DASH}[ \u00a0]?|[ \u00a0])"  # between the parts of a number
+LABELED = rf"""(?!(?:(?<=of[ ])|(?<=for[ ])|(?<=(?:of|or)[ ]\w{{3}}[ ]))customer[^\w\n]*\d){OTHER}(?:[ \u00a0#:.-]|(?:nos?|numbers?|ids?)\b)*\d[^\W_]*(?:{DASH}\d+)*"""  # the SSN "of customer: ..." is not a customer's number
+AMOUNT = r"[$€£¥][ ]?\d+ | (?<!\d)(?!0\d)\d+\.\d\d?(?!\.?\d)"
+REST = rf"(?:(?:{JOIN}|[ ]?[|/][ ]?)\d\d(?:{JOIN}|[ ]?[|/][ ]?)\d{{4}}|(?<!\d\.\d{{3}})\.\d\d\.\d{{4}}(?!\.\d))(?!\d)"  # of an SSN
+TAX_NUMBER = re.compile(rf"""(?ix) {LABELED} | {AMOUNT} | (?P<ours> (?<!\d)\d{{3}}{REST} | (?<!\d)(?:\d\d{JOIN}\d{{7}} | \d{{9}} | (?<!\d\.)\d\d\.\d{{7}}(?!\.\d))(?!\d) | (?<!\d)\d{{3}}(?:{JOIN}\d{{3}}(?!\d)){{2,}}(?:{REST})?
+    | {FROM}(?<![wk]{DASH})(?!{r"[ |]{1,3}".join("123456789")}[ |]{{1,3}}10)\d(?:[ \u00a0\n|‐‑–−-]{{1,3}}\d(?!\d)){{8,}})""")  # the last is a digit to a box, and not the months of a year
+YEAR, MONTH, DAY, AREA, MONEY = r"(?:19|20)\d\d", r"(?:0[1-9]|1[0-2])", r"(?:0[1-9]|[12]\d|3[01])", r"[2-9]\d\d", r"(?:[$€£¥]|(?-i:USD|EUR|GBP|CAD|AUD|NZD|CHF|JPY|CNY|INR|MXN)\b)"
+DATE_OR_PHONE = lambda gap: rf"(?:{YEAR}{gap}{MONTH}(?:{gap}{DAY})?|{YEAR}[ ]?{gap}[ ]?{YEAR}|(?:{DAY}{gap}){{1,2}}{YEAR}|(?:1{gap})?{AREA}{gap}{AREA}{gap}\d{{4}})"
+STAYS = rf"""(?: \d{{1,3}}(?:[.,]\d{{3}})+(?:(?:(?<=,\d{{3}})\.|(?<=\.\d{{3}}),)\d\d?(?!\d)|(?!{DASH}?\d|[ ](?!\d{{1,3}},\d{{3}}(?!\d)|\d+\.\d\d?(?!\d)|\d\d?/|{YEAR})\d)) | (?!0\d)\d+\.\d\d?(?!\.?\d) | \d{{1,8}}[ ]?{MONEY}(?![ ]?\d)
+    | (?:{YEAR}{MONTH}{DAY} | {YEAR}[/.]{MONTH}[/.]{DAY} | \d\d?\.\d\d?\.{YEAR} | \d\d?/(?:\d\d){{1,2}}(?:/(?:\d\d){{1,2}})? | {DATE_OR_PHONE(DASH)} | \d{{5}}{DASH}\d{{4}})(?!{DASH}?\d))"""
+BANK_NUMBER = re.compile(rf"""(?ix) {LABELED} | {AMOUNT} | {FROM}(?:{STAYS} | {MONEY}[ ]?\d{{1,8}}(?!\d)) | \({AREA}\)[ ]?{AREA}[ -]\d{{4}}
+    | {FROM}(?<!\d[ \u00a0-])(?<!\d{DASH}[ ])(?<!\d[ ]{DASH}[ ])(?:{DATE_OR_PHONE("[ -]")} | (?<=\+)(?!(?:[ -]?\d){{14}})\d{{1,3}}(?:[ -]\d{{2,8}}){{2,4}})(?!(?:{JOIN}|\.)?\d)
+    | (?P<ours> {FROM}\d+(?:{JOIN}(?:(?<=\d{DASH})|(?!{STAYS}|(?<=\d{{6}}[ ])\d{{6}}))\d+)*{TO})""")
 REASONS = "link, not followed|not indexed inside|has its own setup|could not be opened"  # what we say about places we don't enter
 ENTRY = re.compile(r"[*+-] \[(.+?)\]\((\S+?)\)(?: [-–—] (.*?))?\s*$")  # some editors change the bullets and dashes
 LINK = re.compile(r"\]\((<[^<>\n]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")  # in what people write
@@ -1145,67 +1146,35 @@ def secret(text):
         return "listed by name only"
 
 
+def without_ibans(text):
+    """A text without the numbers of bank accounts elsewhere in the world."""
+    def iban(m):
+        rest = re.search(r"(?:\s[A-Z]+)*$", m[0])[0]  # the next words, such as BIC
+        s = re.sub(r"\s", "", m[0][:len(m[0]) - len(rest)])
+        named = re.search(r"(?i)\biban\W*$", text[max(0, m.start() - 50):m.start()])
+        return ("…" if named else "IBAN …") + rest if named or int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1 else m[0]
+
+    return IBAN.sub(iban, text)
+
+
 def uncarded(text):
     """A text without the numbers of cards and IBANs. Ordinary invoices have them, so the rest of the text stays."""
     def card(m):
         fits = adds_up(re.sub(r"\D", "", m[0]))
-        return "…" if fits and CARD_WORD.search(text) or m[1] and (fits or not NUMBERED.search(text[:m.start()])) else m[0]
+        return "…" if fits and CARD_WORD.search(text) or m[1] and (fits or not NUMBERED.search(text[max(0, m.start() - 50):m.start()])) else m[0]
 
-    def iban(m):
-        rest = re.search(r"(?:\s[A-Z]+)*$", m[0])[0]  # the next words, such as BIC
-        s = re.sub(r"\s", "", m[0][:len(m[0]) - len(rest)])
-        named = re.search(r"(?i)\biban\W*$", text[:m.start()])
-        return ("…" if named else "IBAN …") + rest if named or int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1 else m[0]
-
-    return CARD.sub(card, IBAN.sub(iban, text))
-
-
-@functools.lru_cache
-def labels(line):
-    """The labels in a line that have no number yet, in their order."""
-    return [m.lastgroup for m in LABELS.finditer(line.rpartition("\0")[2][-400:])]
+    return CARD.sub(card, without_ibans(text))
 
 
 def blank(text):
     """A text without the numbers of cards, bank accounts and people's taxes. It keeps its lines."""
-    out, bank = uncarded(text.replace("\0", " ")), BANK_WORD.search(text)  # "\0" is for a number we took out: the text can have a "…" of its own
-    if TAX_WORD.search(text):
-        out = BOXED.sub(lambda m: re.sub(r"[^\n]+", "\0", m[0]), TAX_NUMBER.sub("\0", out))
-
-    def after(s):  # a number right after its label
-        s = NINES.sub(lambda m: m[1] + NINE.sub("\0", m[2]), s)
-        return ACCOUNTS.sub(lambda m: m[1] + re.sub(r"\d[\d \u00a0-]+", "\0", m[2]), s) if bank else s
-
-    def named(s, kinds):
-        s = NINE.sub("\0", s) if "nine" in kinds else s
-        return DIGITS.sub(lambda m: "\0" if m[1] else m[0], s) if bank and "account" in kinds else s
-
-    def asks(label, line):  # whether a label of ours lacks its number, and it isn't plain which one below is whose
-        kinds = [x == "other" for x in labels(label)]
-        return not all(kinds) and kinds != [x != "\0" for x in re.findall(r"\0|\d[\d -]*", line)]
-
-    def below(label, line):
-        return named(after(f"{label[-200:]}\n{line}").rpartition("\n")[2], labels(label)) if asks(label, line) else line
-
-    lines = [after(x) for x in out.split("\n")]
-    bare, top, above, seen = [bool(BARE.fullmatch(x)) for x in lines], [], "", set()
-    for i, line in enumerate(lines):
-        parts = re.split(r"( ?\| ?)", line)  # an empty cell leaves "| |"
-        cells = parts[::2]
-        if 1 < len(cells) <= len(top) and (re.search(r"[\d\0]", line) or "nine" not in labels(line)):  # a row of a table, where the label can be the word above
-            parts[::2] = map(below, top, cells)
-            line = "".join(parts)
-        else:
-            top = cells
-            if bare[i] and not bare[i - 1:i] == [True]:  # as many labels of other numbers right above as there are numbers: they are those
-                n = next((k for k, b in enumerate(bare[i:]) if not b), len(lines) - i)
-                others = n <= i and all("other" in labels(a) and not asks(a, b) for a, b in zip(lines[i - n:i], lines[i:i + n]))
-            line = below(above, line)
-            if bare[i] and not others:
-                line = named(line, seen)
-        lines[i] = above = line
-        seen.update(labels(line))
-    return "\n".join(lines).replace("\0", "…")
+    text = without_ibans(text)
+    kinds = [TAX_NUMBER] * bool(TAX_WORD.search(text)) + [BANK_NUMBER] * bool(BANK_WORD.search(text) and ACCOUNT_WORD.search(text))
+    out = list(text)
+    for m in itertools.chain(*(kind.finditer(text) for kind in kinds)):
+        if m["ours"] and len(re.findall(r"\d", m[0])) > 5:
+            out[m.start():m.end()] = re.sub(r"[^\n]", "\0", m[0])
+    return uncarded(re.sub("\0+", "…", "".join(out)))
 
 
 # ---------------------------------------------------------------- the folder
@@ -1238,7 +1207,7 @@ def shown(path):
 
 def giveaway(e):
     """Whether our records of a file hold what they should not. Those of 0.1.0 can."""
-    s = "\n".join([*e.get("head", []), e.get("shown") or "", *([e.get("title") or "", e.get("note") or ""] if e.get("by") == "header" else [])])
+    s = "\n".join([*e.get("head", []), e.get("shown") or "", e.get("was") or "", *([e.get("title") or "", e.get("note") or ""] if e.get("by") == "header" else [])])
     return bool(secret(s)) or blank(s) != s
 
 
@@ -1550,7 +1519,8 @@ class Folder:
 
     def copied(self, path, title):
         """Whether a title is what 0.2.0 made of a file's first words, with numbers that `blank` leaves out now. Only for a line that can be that old: a person may have put the number back."""
-        said = blank(title.replace("; ", "\n")).replace("\n", "; ")
+        lines = title.split("; ")
+        said = "; ".join(blank("\n".join([*lines, *self.state["files"][path].get("head", [])])).split("\n")[:len(lines)])  # with the rest of the file's words, which can tell what a number is
         if said == title or uncarded(title) != title:  # 0.2.0 knew cards and IBANs
             return False
         ours = auto_title(path, self.state["files"][path], self.common() - {*said.split("; ")})
