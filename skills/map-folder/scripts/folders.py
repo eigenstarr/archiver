@@ -112,19 +112,29 @@ CARD_CODE = re.compile(r"(?i)\bcvv2?\b\W*\d{3,4}\b|\bcvc2?\b\W*\d{3}\b")
 IBAN = re.compile(r"\b[A-Z]{2}\d\d(?:[ \u00a0]?[A-Z0-9]{4}){2,7}(?:[ \u00a0]?[A-Z0-9]{1,3})?\b")
 OTHER = r"\b(?:order|invoice|tracking|shipment|parcel|reference|ref|serial|customer|policy|claim|case)\b"  # what else has long numbers
 NUMBERED = re.compile(rf"(?i){OTHER}[^\n]{{0,20}}$")
+COUNTER = re.compile(rf"(?i){OTHER} *(?:nos?\b|numbers?\b|id\b|[#:])|^{OTHER}$")  # a label for one of those
 # Tax and bank numbers of the United States, and the words that tell them from other numbers. A small "ein" or "tin" can be a word like any other.
 FROM, TO, DASH = r"(?<![^\W_])", r"(?![^\W_])", "[ \u00a0]?[-‐‑–−][ \u00a0]?"  # words may be joined_like_this
-TAX_ID = rf"""{FROM}(?: ssns? | itins? | (?-i:F?EINs?|TINs?) | (?:f?ein|tin)(?=[ ]*(?:[:#|\n]|\Z)) | soc(?:ial|\.)?[ _-]?sec(?:urity|\.) | tax[ _-]?payer(?:['’]?s)? | identifying[ _](?:number|no)
-    | (?:tax | (?:fed(?:eral)?|employer|payer|recipient)(?:['’]?s)?(?:[ _](?:fed(?:eral)?|tax))?)[ _-]?(?:id|identif[a-z]+) ){TO}"""
-TAX_FORM = rf"{FROM}(?:w[-‐‑–]?(?:2[cg]?|4|9)|k[-‐‑–]1|(?<![$€£.,-])(?:1040|1065|1098|1099|1120)(?![.,]?\d)(?:[-‐‑–]?[a-z]{{1,4}})?){TO}"
+TAX_ID = rf"""{FROM}(?: ssns? | s\.[ ]?s\.(?:[ ]?n\b\.?|(?=[ ]?(?:\#|nos?\b|number))) | ss(?=[ ]?(?:\#|nos?\b|number)) | itins? | (?-i:F?EINs?|TINs?) | (?:f?ein|tin)(?=[ ]*(?:[:#|\n]|\Z)) | soc(?:ial|\.)?[ _-]?sec(?:urity|\.)
+    | tax[ _-]?payer(?:['’]?s)? | identifying[ _](?:number|no) | (?:tax | (?:fed(?:eral)?|employer|payer|recipient)(?:['’]?s)?(?:[ _](?:fed(?:eral)?|tax))?)[ _-]?(?:i\.?d\.?|identif[a-z]+) ){TO}"""
+TAX_FORM = rf"(?:{FROM}|(?<=form))(?:w[-‐‑–]?(?:2[cg]?|4|9)|k[-‐‑–]1|(?<![$€£.,-])(?:1040|1065|1098|1099|1120)(?![.,]?\d)(?:[-‐‑–]?[a-z]{{1,4}})?){TO}"
 TAX_WORD = re.compile(rf"(?ix) {TAX_ID} | {TAX_FORM}")
 LAST = r"(?![^\W_]|[-‐‑–.]\d)"
 TAX_NUMBER = re.compile(rf"{FROM}(?<!\d[-‐‑–])(?:\d{{3}}(?:{DASH}|[ \u00a0])\d\d(?:{DASH}|[ \u00a0])\d{{4}}|\d\d{DASH}\d{{7}}){LAST}")
-NEAR = rf"(?:(?:(?!{OTHER})[^\d\r\n]){{0,40}}|[^\r\n]{{0,80}}\n[^\w\r]{{0,9}})"  # between a label and its number, which is on the same line or starts the next
-NINE = re.compile(rf"(?ix) ((?:{TAX_ID}|{FROM}(?:routing|aba|rtn){TO}){NEAR} | {TAX_FORM}[^\w\r]{{0,9}}) {FROM}\d{{9}}{LAST}")
+BOXED = re.compile(rf"{FROM}(?<!\d[ -])\d(?:[ \n|‐‑–-]{{1,3}}\d(?!\d)){{8}}(?![ ]?\d){TO}")  # a digit to a box
+NINE = rf"{FROM}\d{{9}}{LAST}"
+NINE_LABEL = rf"(?:{TAX_ID}|{FROM}(?:routing|aba|rtn){TO})"
+NINES = re.compile(rf"(?ix) ({NINE_LABEL}(?:(?!{OTHER})[^\d\n]){{0,40}} | {TAX_FORM}[^\w…]{{0,9}}) ({NINE}(?:(?:[ ,/;&]|and|or){{1,5}}{NINE})*)")
 BANK_WORD = re.compile(rf"(?i){FROM}(?:bank(?:s|ing)?|routing|deposits?|checking|savings|aba){TO}")
-DATE = r"(?:(?:19|20)\d\d(?:[ -]\d\d){1,2}|(?:\d\d[ -]){1,2}(?:19|20)\d\d|(?:19|20)\d\d[ –-](?:19|20)\d\d)(?![ -]?\d)"
-ACCOUNT = re.compile(rf"""(?ix) ({FROM}(?:account|acct)(?:[ _.]*(?:no|number){TO})?(?:[ \n:\#.|=-]|\([^()\n]{{0,40}}\)){{0,9}}) {FROM}(?!{DATE})\d(?:[ \u00a0-]?\d){{5,16}}{LAST}""")
+DATE = r"(?:(?:19|20)\d\d(?:(?:[ -]\d\d){1,2}|(?:0\d|1[0-2])[0-3]\d|[ –-](?:19|20)\d\d)|(?:\d\d[ -]){1,2}(?:19|20)\d\d)(?![ -]?\d)"
+PHONE = r"(?:(?:1[ -])?(?:\d{3}[ -]|(?<=\)[ ]))\d{3}[ -]\d{4}|\d{5}-\d{4})"  # or a postcode
+DIGITS = rf"{FROM}(?!{DATE})\d(?:[ \u00a0-]?\d){{5,16}}{LAST}"
+ACCOUNTS = re.compile(rf"""(?ix) ({FROM}(?:account|acct)(?:s?[ _.]*(?:nos?|numbers?){TO})?(?:[ \n:\#.|=-]|\([^()\n]{{0,40}}\)){{0,9}}) ({DIGITS}(?:[ ]?[,/;&][ ]?{DIGITS})*)""")
+ACCOUNT_LABEL = re.compile(rf"(?i){FROM}(?:account|acct)s?{TO}")
+ACCOUNT_NUMBER = re.compile(rf"(?i){FROM}(?:account|acct)s?[ _.]*(?:nos?|numbers?|\#){TO}")
+NINE_LABEL, NINE = re.compile(f"(?ix){NINE_LABEL}"), re.compile(NINE)
+DIGITS = re.compile(rf"{FROM}(?:{PHONE}{LAST}|{DATE})|({DIGITS})")  # what is no account stays: the group is empty
+BARE = re.compile(r"(?=.*(?:…|\d\D?\d\D?\d\D?\d\D?\d\D?\d))[\d… \u00a0,/;&|‐‑–-]+")  # a line with numbers and nothing else
 REASONS = "link, not followed|not indexed inside|has its own setup|could not be opened"  # what we say about places we don't enter
 ENTRY = re.compile(r"[*+-] \[(.+?)\]\((\S+?)\)(?: [-–—] (.*?))?\s*$")  # some editors change the bullets and dashes
 LINK = re.compile(r"\]\((<[^<>\n]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")  # in what people write
@@ -1136,8 +1146,8 @@ def secret(text):
         return "listed by name only"
 
 
-def blank(text):
-    """A text without the numbers of bank accounts, cards and people's taxes. Ordinary invoices have them, so the rest of the text stays."""
+def uncarded(text):
+    """A text without the numbers of cards and IBANs. Ordinary invoices have them, so the rest of the text stays."""
     def card(m):
         fits = adds_up(re.sub(r"\D", "", m[0]))
         return "…" if fits and CARD_WORD.search(text) or m[1] and (fits or not NUMBERED.search(text[:m.start()])) else m[0]
@@ -1148,24 +1158,44 @@ def blank(text):
         named = re.search(r"(?i)\biban\W*$", text[:m.start()])
         return ("…" if named else "IBAN …") + rest if named or int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1 else m[0]
 
-    out, bank = CARD.sub(card, IBAN.sub(iban, text)), BANK_WORD.search(text)
+    return CARD.sub(card, IBAN.sub(iban, text))
+
+
+def blank(text):
+    """A text without the numbers of cards, bank accounts and people's taxes. It keeps its lines."""
+    out, bank = uncarded(text), BANK_WORD.search(text)
     if TAX_WORD.search(text):
-        out = TAX_NUMBER.sub("…", out)
+        out = BOXED.sub(lambda m: re.sub(r"[^\n]+", "…", m[0]), TAX_NUMBER.sub("…", out))
 
-    def labelled(s):
-        s = NINE.sub(r"\1…", s)
-        return ACCOUNT.sub(r"\1…", s) if bank else s
+    def labelled(s):  # the number stands right after its label
+        s = NINES.sub(lambda m: m[1] + NINE.sub("…", m[2]), s)
+        return ACCOUNTS.sub(lambda m: m[1] + re.sub(r"\d[\d \u00a0-]+", "…", m[2]), s) if bank else s
 
-    lines, top = out.split("\n"), []
-    wide = [x.count(" | ") for x in lines]
-    # In a table the label can be the word above. So the rows of one, kept apart by "\r", don't count as lines that follow each other.
-    lines = re.split("[\r\n]", labelled("".join(x + ("\r" if 0 < a == b else "\n") for x, a, b in zip(lines, wide, [*wide[1:], 0]))))[:-1]
+    def named(s, nine, account):  # it stands further on, unless a word says that it is something else
+        def other(m):
+            return NUMBERED.search(s[max(0, m.start() - 40):m.start()])
+        if nine:
+            s = NINE.sub(lambda m: m[0] if other(m) else "…", s)
+        return DIGITS.sub(lambda m: "…" if m[1] and not other(m) else m[0], s) if account else s
+
+    lines = [labelled(x) for x in out.split("\n")]
+    bare, top, above, nine, account = [bool(BARE.fullmatch(x)) for x in lines], [], "", False, False
     for i, line in enumerate(lines):
         cells = line.split(" | ")
-        if len(cells) == len(top) > 1:
-            lines[i] = " | ".join(labelled(f"{a} | {c}").rpartition(" | ")[2] for a, c in zip(top, cells))
+        if 1 < len(cells) <= len(top) and (re.search(r"[\d…]", line) or not NINE_LABEL.search(line)):  # a row of a table, where the label can be the word above
+            line = " | ".join(labelled(f"{a[-200:]} | {c}").rpartition(" | ")[2] for a, c in zip(top, cells))
         else:
             top = cells
+            if bare[i] and not bare[i - 1:i] == [True]:  # as many labels of other numbers right above as there are numbers: they are those
+                n = next((k for k, b in enumerate(bare[i:]) if not b), len(lines) - i)
+                others = n <= i and all(map(COUNTER.search, lines[i - n:i]))
+            if not (others if bare[i] else COUNTER.search(above)):
+                line = labelled(f"{above[-200:]}\n{line}").rpartition("\n")[2]
+                last = above.rpartition("…")[2]  # a label that has its number needs no other
+                line = named(line, bare[i] and nine or NINE_LABEL.search(last), bank and (bare[i] and account or ACCOUNT_NUMBER.search(last)))
+        lines[i] = above = line
+        last = line.rpartition("…")[2]
+        nine, account = nine or NINE_LABEL.search(last), account or ACCOUNT_LABEL.search(last)
     return "\n".join(lines)
 
 
@@ -1319,6 +1349,7 @@ class Folder:
                 self.notes.append("The records were damaged. Rebuilt them from the indexes.")
         self.wrote = {x for v in self.state["indexes"].values() for x in v}  # fingerprints of indexes nobody has edited
         self.ran = self.state.get("ran", 0)
+        self.arrived = set()
         self.bodies = {}  # the indexes as we last took them over
 
     def load(self):
@@ -1509,9 +1540,9 @@ class Folder:
         return self.splits[d, body]
 
     def copied(self, path, title):
-        """Whether a title is what we made of a file's first words before `blank` knew a number in them."""
-        said = blank(title)
-        if said == title:
+        """Whether a title is what 0.2.0 made of a file's first words, with numbers that `blank` leaves out now. Only for a line that can be that old: a person may have put the number back."""
+        said = blank(title.replace("; ", "\n")).replace("\n", "; ")
+        if said == title or uncarded(title) != title:  # 0.2.0 knew cards and IBANs
             return False
         ours = auto_title(path, self.state["files"][path], self.common() - {*said.split("; ")})
         return said == ours or said.endswith("...") and ours.startswith(said[:-3])
@@ -1520,7 +1551,7 @@ class Folder:
         """Whether a line says no more than our records do."""
         e = self.state["files"].get(path)
         if e:
-            return not note and self.copied(path, title) or (title, note) in [(tidy(e.get("title", "")), tidy(e.get("note", ""))), (e.get("shown") or auto_title(path, e, self.common()), ""), (e.get("was"), "")]
+            return (title, note) in [(tidy(e.get("title", "")), tidy(e.get("note", ""))), (e.get("shown") or auto_title(path, e, self.common()), ""), (e.get("was"), "")]
         e = self.state["gone"].get(path) or {"title": name(path), "note": self.state["folders"].get(path, "")}
         return (title, unexplained(note)) == (tidy(e["title"]), tidy(e.get("note", "")))
 
@@ -1550,7 +1581,7 @@ class Folder:
                     continue
                 if path in files:
                     e = files[path]
-                    if self.agrees(path, title, note):
+                    if self.agrees(path, title, note) or path in self.arrived and not note and self.copied(path, title):
                         continue
                     later = unfamiliar and e.get("stamp", [0, 0])[1] > written + 2_000_000_000
                     e.update(title=title, note=note, by="hand", at=e.get("at", "?") if flagged else "?" if later else e["hash"])
@@ -1630,6 +1661,7 @@ class Folder:
                 now[path].update(title=top.get("title") or pathlib.Path(path).stem, note=top.get("description", ""), at=h, by="header")
             (changed if e else new).append(path)
         gone = [p for p in old if p not in now]
+        self.arrived = {p for p in new if lost.get(p, {"hash": "~lost"})["hash"] == "~lost"}  # seen for the first time
         for p in gone:
             if old[p].get("title"):
                 lost[p] = {k: v for k, v in old[p].items() if k not in {"head", "shown", "was"}}
@@ -1656,6 +1688,7 @@ class Folder:
             if source in gone:
                 gone.remove(source)
                 new.remove(path)
+                self.arrived.discard(path)
                 moved.append((source, path))
         for p in [p for p in gone if old[p].get("title") and not old[p]["hash"].startswith("~")]:  # another copy inherits the description
             heir = next((e for e in now.values() if e["hash"] == old[p]["hash"] and not e.get("title")), None)
@@ -1669,7 +1702,8 @@ class Folder:
         if unread:
             self.notes.append("Could not be read: " + ", ".join(map(shown, unread[:10])) + (f" and {len(unread) - 10} more" if len(unread) > 10 else ""))
         self.state["files"], self.state["reader"] = now, READER
-        for p, e in now.items():  # our own line, which looked typed because the index was here before the file
+        for p in now if self.stale else self.arrived:  # our own line, which looked typed because the index was here before the file
+            e = now[p]
             if e.get("by") == "hand" and not e.get("note") and self.copied(p, e.get("title") or ""):
                 for k in ("title", "note", "at", "by"):
                     e.pop(k, None)

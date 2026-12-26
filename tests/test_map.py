@@ -3,6 +3,7 @@ import gzip
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -239,16 +240,28 @@ class PrivateThings(Case):
         "Taxpayer identification number (TIN)\n\n  123456789": "Taxpayer identification number (TIN); …",
         "Taxpayer with an invoice, SSN 123456789": "Taxpayer with an invoice, SSN …",
         "Employee's social security number OMB No. 1545-0008\n123456789": "Employee's social security number OMB No. 1545-0008; …",
+        "PAYER'S TIN RECIPIENT'S TIN\n123456789 987654321 Jo": "PAYER'S TIN RECIPIENT'S TIN; … … Jo",
+        "PAYER'S TIN 12-3456789 RECIPIENT'S TIN\n987654321": "PAYER'S TIN … RECIPIENT'S TIN; …",
+        "Your first name Your social security number\nJo Birch 123456789": "Your first name Your social security number; Jo Birch …",
+        "SSNs: 123456789, 987654321 and 123454321": "SSNs: …, … and …",
+        "SSN of the customer\nInvoice number\n123456789\n987654321": "SSN of the customer; Invoice number; …; …",
+        "Customer's social security number\n123456789": "Customer's social security number; …",
+        "Form W-9\n9 8 7\n6 5\n4 3 2 1\nor 1 2 – 3 4 5 6 7 8 9": "Form W-9; …; …; …; or …",
+        "Jo SS# 987-65-4321": "Jo SS# …", "Jo SS No. 987654321": "Jo SS No. …", "Jo S.S.N. 987-65-4321": "Jo S.S.N. …", "Jo S.S. No. 987-65-4321": "Jo S.S. No. …", "Employer I.D. number 12-3456789": "Employer I.D. number …", "FormW-2 Jo 987-65-4321": "FormW-2 Jo …",
         "Form 1120S for Alder LLC, 12-3456789": "Form 1120S for Alder LLC, …",
         "Schedule K-1 (Form 1065)\nPartner's identifying number\n123-45-6789": "Schedule K-1 (Form 1065); Partner's identifying number; …"}
     BANKS = {
+        "First Bank\nRouting number\nAccount number\nAccount type\n021000021\n000123456789\nChecking": "First Bank; Routing number; Account number; Account type; …; …; Checking",
+        "Routing number Account number Type\n021000021 000123456789 Checking": "Routing number Account number Type; … … Checking",
+        "Bank account numbers: 000123456, 000123457": "Bank account numbers: …, …",
         "RTN 021000021": "RTN …", "ABA no.: 021000021": "ABA no.: …", "Routing number\n021000021": "Routing number; …",
         "First Bank\nAcct #: 0001-2345-6789": "First Bank; Acct #: …", "Savings\nAccount number\n000123": "Savings; Account number; …", "bank_account: 2012 34 5678": "bank_account: …",
         "Checking account no. 1234 5678 9012 34567": "Checking account no. …", "Deposit to account number (checking): 000123456789": "Deposit to account number (checking): …"}
     TABLES = {"Name,SSN;Jo Birch,123456789;Al Moss,987654321": "Name | SSN; Jo Birch | …; Al Moss | …", "SSN,123-45-6789": "SSN | …", "Tax ID,Jo;123456789,x": "Tax ID | Jo; … | x",
               "Bank,Routing,Account;First,021000021,000123456789": "Bank | Routing | Account; First | … | …", "Invoice,Tax ID;555666777,123456789": "Invoice | Tax ID; 555666777 | …",
-              "Name,ein;Alder,12-3456789": "Name | ein; Alder | …"}
-    DIGITS = "987|5678|4321|123.?45|6789|3456|021000021|000123|0001"
+              "Name,ein;Alder,12-3456789": "Name | ein; Alder | …",
+              "Name,SSN,Note;Jo,123456789,;Al,987654321,x": "Name | SSN | Note; Jo | …; Al | … | x", "One,Two;SSN,Name;123456789,Jo": "One | Two; SSN | Name; … | Jo"}
+    DIGITS = "987|5678|54321|9 8 7|3 2 1|3 4 5|4321|123.?45|6789|3456|021000021|000123|0001"
 
     def test_tax_and_bank_numbers_are_left_out(self):
         texts = {**self.TAXES, **self.BANKS}
@@ -280,14 +293,60 @@ class PrivateThings(Case):
 
     def test_numbers_that_look_like_them_stay(self):
         fine = ["Invoice 123456789", "Order 12-3456789", "Call 212-555-0147", "Springfield 62704-1234", "Customer account 4471 invoice 88", "Form W-2 for Jo, SSN XXX-XX-6789", "1099-NEC 2025", "Part 123-45-6789",
-                "Form W-9 invoice 123456789", "Tax ID on request, order no. 123456789", "Ein Angebot 12-3456789", "Form 1099-NEC Call 212-555-0147, Springfield 62704-1234", "First Bank account 2025-01-15 statement", "Savings account 2024-2025", "Bank account 12 2025", "Bank account? Call 212-555-0147",
+                "Form W-9 invoice 123456789", "Tax ID on request, order no. 123456789", "Ein Angebot 12-3456789", "Form 1099-NEC Call 212-555-0147, Springfield 62704-1234", "First Bank account 2025-01-15 statement", "Savings account 2024-2025", "Bank account 12 2025", "Bank account 20251231", "Tax ID: 12-3456789\n555666777 Main order", "Tax ID on request\nInvoice number\n555666777", "Invoice number Tax ID\n555666777 12-3456789",
+                "First Bank\nAccount number\nCall 212-555-0147 or (212) 555-0147\n212-555-0147\n2025-12-31\nSpringfield 62704-1234", "Form W-2 months 1 2 3 4 5 6 7 8 9 10 11 12", "Bank account? Call 212-555-0147",
                 "Customer account 44710023", "Savings account 1250000.00", "The bank was built in 1987654"]
         for i, text in enumerate(fine):
             self.put(f"f{i:02}.txt", text)
         self.run_tool("init")
         for i, text in enumerate(fine):
             with self.subTest(text):
-                self.assertIn(f"* [{text}](f{i:02}.txt)", self.index())
+                want = text.replace("12-3456789", "…") if text.startswith(("Tax ID:", "Invoice number")) else text
+                self.assertEqual("\n".join(self.state()["files"][f"f{i:02}.txt"]["head"]), want)
+
+    @unittest.skipUnless(shutil.which("pdftotext"), "needs pdftotext")
+    def test_pages_whose_labels_and_values_stand_in_columns(self):
+        """pdftotext can give all the labels first and then all the values."""
+        pages = {"letter": (10, ["Routing number", "Account number", "Account type"], ["021000021", "000123456789", "Checking"]), "sheet": (10, ["Name", "Social security number", "Phone"], ["Jo Birch", "987654321", "212-555-0147"])}
+        for name, (gap, labels, values) in pages.items():
+            self.pdf(name, [(40, 750, "First Bank")] + [(x, 730 - gap * i, t) for x, side in ((40, labels), (160, values)) for i, t in enumerate(side)])
+        self.pdf("row", [(40, 750, "First Bank"), (40, 730, "Routing number"), (110, 730, "Account number"), (40, 715, "021000021"), (110, 715, "000123456789")])
+        self.run_tool("init")
+        for name in ("letter", "sheet", "row"):
+            head = self.state()["files"][name + ".pdf"]["head"]
+            self.assertIn("…", " ".join(head), name)
+        self.assertIn("212-555-0147", self.state()["files"]["sheet.pdf"]["head"])
+        self.assertNotRegex(self.index() + self.words(), self.DIGITS)
+
+    def pdf(self, name, texts):
+        page = "BT /F1 9 Tf " + " ".join(f"1 0 0 1 {x} {y} Tm ({t}) Tj" for x, y, t in texts) + " ET"
+        parts = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+                 f"<</Length {len(page)}>>stream\n{page}\nendstream", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+        self.put(name + ".pdf", "%PDF-1.4\n" + "".join(f"{i} 0 obj\n{x}\nendobj\n" for i, x in enumerate(parts, 1)) + "trailer<</Size 6/Root 1 0 R>>\n%%EOF")
+
+    def test_a_number_that_a_person_puts_back_stays(self):
+        iban = "Invoice 7 DE89 3704 0044 0532 0130 00"
+        self.put("a.txt", self.W9), self.put("b.txt", iban), self.put("sub/c.txt", self.W9 + " C"), self.run_tool("init")
+
+        def put_back():
+            for d in {p.parent for p in self.root.rglob("index.md")}:
+                f = d / "index.md"
+                f.write_text(f.read_text("utf-8").replace("Form W-9 SSN: … Jo Birch", self.W9).replace("Invoice 7 IBAN …", iban), "utf-8")
+        put_back()
+        for _ in range(2):
+            self.run_tool("update")
+            self.assertIn(f"* [{self.W9}](a.txt)\n* [{iban}](b.txt)\n", self.index())
+            self.assertIn(f"* [{self.W9} C](c.txt)\n", self.index("sub"))
+        self.put("other/d.txt", self.W9 + " D"), self.run_tool("update"), put_back(), self.move("other", "moved"), self.run_tool("update")
+        self.assertIn(f"* [{self.W9} D](d.txt)\n", self.index("moved"))
+
+    def test_an_account_that_a_person_put_back_before_an_update_of_this_tool_stays(self):
+        iban = "Invoice 7 DE89 3704 0044 0532 0130 00"
+        self.put("b.txt", iban), self.run_tool("init")
+        (self.root / "index.md").write_text(self.index().replace("Invoice 7 IBAN …", iban), "utf-8"), self.run_tool("update")
+        f = self.root / ".archiver/state.json.gz"
+        f.write_bytes(gzip.compress(json.dumps({**self.state(), "reader": 2}).encode())), self.run_tool("update")
+        self.assertIn(f"* [{iban}](b.txt)\n", self.index())
 
     def test_a_file_is_still_found_by_such_a_number(self):
         self.put("w9.txt", "Form W-9 SSN: 123-45-6789 Jo Birch"), self.run_tool("init")
@@ -295,7 +354,8 @@ class PrivateThings(Case):
 
     def test_long_runs_of_digits_take_no_time(self):
         t = tool()
-        for text in ("1234 5 " * 30_000, "SSN W-9 bank account " + "1" * 200_000, "SSN W-9 bank account " + "1 " * 100_000, "SSN account routing " * 10_000, "bank account: 12 34 " * 10_000, "123-45-" * 30_000, "SSN | account | 1\n" * 11_000):
+        for text in ("1234 5 " * 30_000, "SSN W-9 bank account " + "1" * 200_000, "SSN W-9 bank account " + "1 " * 100_000, "SSN account routing " * 10_000, "bank account: 12 34 " * 10_000, "123-45-" * 30_000, "SSN | account | 1\n" * 11_000, "SSN " * 25_000 + "| b\n" + "1 | 2\n" * 16_000, "SSN account number bank\n1\n" * 8_000,
+                     "SSN\n" + "123456789\n" * 20_000, "W-9 " + "1 " * 100_000, "SSN account number bank\n" + "123456789 " * 20_000):
             start = time.monotonic()
             t.blank(text)
             self.assertLess(time.monotonic() - start, 2, text[:30])

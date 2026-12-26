@@ -16,7 +16,7 @@ If the name or the first lines of a file look like a password, key or login, it 
 - US social security, taxpayer and employer numbers, if a word such as `SSN`, `Tax ID` or `W-9` says what they are
 - US routing numbers after a word such as `routing`, and account numbers after `account` in a text about a bank
 
-Tax and account numbers of other countries are not recognized. All of this is a guess, so don't count on it. A number in the name of a file is still shown, and so is one that you or an agent put in a description. It also doesn't hide the file from your agent, which can still search and read it. Anyone who can open a folder can read its index. Set up private areas separately.
+Tax and account numbers of other countries are not recognized. All of this is a guess, so don't count on it. A number in the name of a file is still shown, and so is one that you or an agent put in a description. So is one in a line under `Not here yet` that an earlier version made, until the file arrives: the script can't tell such a line from one that you wrote. It also doesn't hide the file from your agent, which can still search and read it. Anyone who can open a folder can read its index. Set up private areas separately.
 
 In Claude Code, the plugin also runs the script when a session starts inside a folder you have mapped. Your agent reads your files with its own permissions, and what it reads goes to the company that runs its model.
 
