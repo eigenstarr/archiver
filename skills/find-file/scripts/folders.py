@@ -112,10 +112,9 @@ CARD_CODE = re.compile(r"(?i)\bcvv2?\b\W*\d{3,4}\b|\bcvc2?\b\W*\d{3}\b")
 IBAN = re.compile(r"\b[A-Z]{2}\d\d(?:[ \u00a0]?[A-Z0-9]{4}){2,7}(?:[ \u00a0]?[A-Z0-9]{1,3})?\b")
 OTHER = r"\b(?:order|invoice|tracking|shipment|parcel|reference|ref|serial|customer|policy|claim|case)\b"  # what else has long numbers
 NUMBERED = re.compile(rf"(?i){OTHER}[^\n]{{0,20}}$")
-COUNTER = re.compile(rf"(?i){OTHER} *(?:nos?\b|numbers?\b|id\b|[#:])|^{OTHER}$")  # a label for one of those
 # Tax and bank numbers of the United States, and the words that tell them from other numbers. A small "ein" or "tin" can be a word like any other.
 FROM, TO, DASH = r"(?<![^\W_])", r"(?![^\W_])", "[ \u00a0]?[-‐‑–−][ \u00a0]?"  # words may be joined_like_this
-TAX_ID = rf"""{FROM}(?: ssns? | s\.[ ]?s\.(?:[ ]?n\b\.?|(?=[ ]?(?:\#|nos?\b|number))) | ss(?=[ ]?(?:\#|nos?\b|number)) | itins? | (?-i:F?EINs?|TINs?) | (?:f?ein|tin)(?=[ ]*(?:[:#|\n]|\Z)) | soc(?:ial|\.)?[ _-]?sec(?:urity|\.)
+TAX_ID = rf"""{FROM}(?: ssns? | s\.[ ]?s\.(?:[ ]?n\b\.?|(?=[ ]?(?:\#|nos?\b|number))) | ss(?=[ ]?(?:\#|nos?\b|number|\n|\Z)) | itins? | (?-i:F?EINs?|TINs?) | (?:f?ein|tin)(?=[ ]*(?:[:#|\n]|\Z)) | soc(?:ial|\.)?[ _-]?sec(?:urity|\.)
     | tax[ _-]?payer(?:['’]?s)? | identifying[ _](?:number|no) | (?:tax | (?:fed(?:eral)?|employer|payer|recipient)(?:['’]?s)?(?:[ _](?:fed(?:eral)?|tax))?)[ _-]?(?:i\.?d\.?|identif[a-z]+) ){TO}"""
 TAX_FORM = rf"(?:{FROM}|(?<=form))(?:w[-‐‑–]?(?:2[cg]?|4|9)|k[-‐‑–]1|(?<![$€£.,-])(?:1040|1065|1098|1099|1120)(?![.,]?\d)(?:[-‐‑–]?[a-z]{{1,4}})?){TO}"
 TAX_WORD = re.compile(rf"(?ix) {TAX_ID} | {TAX_FORM}")
@@ -124,17 +123,17 @@ TAX_NUMBER = re.compile(rf"{FROM}(?<!\d[-‐‑–])(?:\d{{3}}(?:{DASH}|[ \u00a0
 BOXED = re.compile(rf"{FROM}(?<!\d[ -])\d(?:[ \n|‐‑–-]{{1,3}}\d(?!\d)){{8}}(?![ ]?\d){TO}")  # a digit to a box
 NINE = rf"{FROM}\d{{9}}{LAST}"
 NINE_LABEL = rf"(?:{TAX_ID}|{FROM}(?:routing|aba|rtn){TO})"
-NINES = re.compile(rf"(?ix) ({NINE_LABEL}(?:(?!{OTHER})[^\d\n]){{0,40}} | {TAX_FORM}[^\w…]{{0,9}}) ({NINE}(?:(?:[ ,/;&]|and|or){{1,5}}{NINE})*)")
+NINES = re.compile(rf"(?ix) ({NINE_LABEL}(?:(?!{OTHER})[^\d\n]){{0,40}} | {TAX_FORM}[^\w\0]{{0,9}}) ({NINE}(?:(?:[ ,/;&]|and|or){{1,5}}{NINE})*)")
 BANK_WORD = re.compile(rf"(?i){FROM}(?:bank(?:s|ing)?|routing|deposits?|checking|savings|aba){TO}")
 DATE = r"(?:(?:19|20)\d\d(?:(?:[ -]\d\d){1,2}|(?:0\d|1[0-2])[0-3]\d|[ –-](?:19|20)\d\d)|(?:\d\d[ -]){1,2}(?:19|20)\d\d)(?![ -]?\d)"
 PHONE = r"(?:(?:1[ -])?(?:\d{3}[ -]|(?<=\)[ ]))\d{3}[ -]\d{4}|\d{5}-\d{4})"  # or a postcode
 DIGITS = rf"{FROM}(?!{DATE})\d(?:[ \u00a0-]?\d){{5,16}}{LAST}"
 ACCOUNTS = re.compile(rf"""(?ix) ({FROM}(?:account|acct)(?:s?[ _.]*(?:nos?|numbers?){TO})?(?:[ \n:\#.|=-]|\([^()\n]{{0,40}}\)){{0,9}}) ({DIGITS}(?:[ ]?[,/;&][ ]?{DIGITS})*)""")
-ACCOUNT_LABEL = re.compile(rf"(?i){FROM}(?:account|acct)s?{TO}")
-ACCOUNT_NUMBER = re.compile(rf"(?i){FROM}(?:account|acct)s?[ _.]*(?:nos?|numbers?|\#){TO}")
-NINE_LABEL, NINE = re.compile(f"(?ix){NINE_LABEL}"), re.compile(NINE)
+# Every label there is, for a number that stands below it: ours, and those of other numbers.
+LABELS = re.compile(rf"""(?ix) (?P<nine>{NINE_LABEL}) | (?P<account>{FROM}(?:account|acct)s?{TO}) | (?P<form>{TAX_FORM}) | (?P<other>{OTHER}[ ]*(?:nos?\b|numbers?\b|id\b|[\#:])|^{OTHER}$)""")
+NINE = re.compile(NINE)
 DIGITS = re.compile(rf"{FROM}(?:{PHONE}{LAST}|{DATE})|({DIGITS})")  # what is no account stays: the group is empty
-BARE = re.compile(r"(?=.*(?:…|\d\D?\d\D?\d\D?\d\D?\d\D?\d))[\d… \u00a0,/;&|‐‑–-]+")  # a line with numbers and nothing else
+BARE = re.compile(r"(?=.*(?:[…\0]|\d\D?\d\D?\d\D?\d\D?\d\D?\d))[\d…\0 \u00a0,/;&|‐‑–-]+")  # a line with numbers and nothing else
 REASONS = "link, not followed|not indexed inside|has its own setup|could not be opened"  # what we say about places we don't enter
 ENTRY = re.compile(r"[*+-] \[(.+?)\]\((\S+?)\)(?: [-–—] (.*?))?\s*$")  # some editors change the bullets and dashes
 LINK = re.compile(r"\]\((<[^<>\n]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")  # in what people write
@@ -1161,43 +1160,52 @@ def uncarded(text):
     return CARD.sub(card, IBAN.sub(iban, text))
 
 
+@functools.lru_cache
+def labels(line):
+    """The labels in a line that have no number yet, in their order."""
+    return [m.lastgroup for m in LABELS.finditer(line.rpartition("\0")[2][-400:])]
+
+
 def blank(text):
     """A text without the numbers of cards, bank accounts and people's taxes. It keeps its lines."""
-    out, bank = uncarded(text), BANK_WORD.search(text)
+    out, bank = uncarded(text.replace("\0", " ")), BANK_WORD.search(text)  # "\0" is for a number we took out: the text can have a "…" of its own
     if TAX_WORD.search(text):
-        out = BOXED.sub(lambda m: re.sub(r"[^\n]+", "…", m[0]), TAX_NUMBER.sub("…", out))
+        out = BOXED.sub(lambda m: re.sub(r"[^\n]+", "\0", m[0]), TAX_NUMBER.sub("\0", out))
 
-    def labelled(s):  # the number stands right after its label
-        s = NINES.sub(lambda m: m[1] + NINE.sub("…", m[2]), s)
-        return ACCOUNTS.sub(lambda m: m[1] + re.sub(r"\d[\d \u00a0-]+", "…", m[2]), s) if bank else s
+    def after(s):  # a number right after its label
+        s = NINES.sub(lambda m: m[1] + NINE.sub("\0", m[2]), s)
+        return ACCOUNTS.sub(lambda m: m[1] + re.sub(r"\d[\d \u00a0-]+", "\0", m[2]), s) if bank else s
 
-    def named(s, nine, account):  # it stands further on, unless a word says that it is something else
-        def other(m):
-            return NUMBERED.search(s[max(0, m.start() - 40):m.start()])
-        if nine:
-            s = NINE.sub(lambda m: m[0] if other(m) else "…", s)
-        return DIGITS.sub(lambda m: "…" if m[1] and not other(m) else m[0], s) if account else s
+    def named(s, kinds):
+        s = NINE.sub("\0", s) if "nine" in kinds else s
+        return DIGITS.sub(lambda m: "\0" if m[1] else m[0], s) if bank and "account" in kinds else s
 
-    lines = [labelled(x) for x in out.split("\n")]
-    bare, top, above, nine, account = [bool(BARE.fullmatch(x)) for x in lines], [], "", False, False
+    def asks(label, line):  # whether a label of ours lacks its number, and it isn't plain which one below is whose
+        kinds = [x == "other" for x in labels(label)]
+        return not all(kinds) and kinds != [x != "\0" for x in re.findall(r"\0|\d[\d -]*", line)]
+
+    def below(label, line):
+        return named(after(f"{label[-200:]}\n{line}").rpartition("\n")[2], labels(label)) if asks(label, line) else line
+
+    lines = [after(x) for x in out.split("\n")]
+    bare, top, above, seen = [bool(BARE.fullmatch(x)) for x in lines], [], "", set()
     for i, line in enumerate(lines):
-        cells = line.split(" | ")
-        if 1 < len(cells) <= len(top) and (re.search(r"[\d…]", line) or not NINE_LABEL.search(line)):  # a row of a table, where the label can be the word above
-            line = " | ".join(labelled(f"{a[-200:]} | {c}").rpartition(" | ")[2] for a, c in zip(top, cells))
+        parts = re.split(r"( ?\| ?)", line)  # an empty cell leaves "| |"
+        cells = parts[::2]
+        if 1 < len(cells) <= len(top) and (re.search(r"[\d\0]", line) or "nine" not in labels(line)):  # a row of a table, where the label can be the word above
+            parts[::2] = map(below, top, cells)
+            line = "".join(parts)
         else:
             top = cells
             if bare[i] and not bare[i - 1:i] == [True]:  # as many labels of other numbers right above as there are numbers: they are those
                 n = next((k for k, b in enumerate(bare[i:]) if not b), len(lines) - i)
-                others = n <= i and all(map(COUNTER.search, lines[i - n:i]))
-            last = above.rpartition("…")[2]  # a label that has its number needs no other
-            asks = len(NINE_LABEL.findall(last)) + (len(ACCOUNT_NUMBER.findall(last)) if bank else 0)
-            if line.count("…") < asks or not (others if bare[i] else COUNTER.search(above)):
-                line = labelled(f"{above[-200:]}\n{line}").rpartition("\n")[2]
-                line = named(line, bare[i] and nine or NINE_LABEL.search(last), bank and (bare[i] and account or ACCOUNT_NUMBER.search(last)))
+                others = n <= i and all("other" in labels(a) and not asks(a, b) for a, b in zip(lines[i - n:i], lines[i:i + n]))
+            line = below(above, line)
+            if bare[i] and not others:
+                line = named(line, seen)
         lines[i] = above = line
-        last = line.rpartition("…")[2]
-        nine, account = nine or NINE_LABEL.search(last), account or ACCOUNT_LABEL.search(last)
-    return "\n".join(lines)
+        seen.update(labels(line))
+    return "\n".join(lines).replace("\0", "…")
 
 
 # ---------------------------------------------------------------- the folder
@@ -1655,7 +1663,7 @@ class Folder:
                         e.update(title=top.get("title") or pathlib.Path(path).stem, note=top.get("description", "")) if top else e.update(title="", note="")
                 now[path] = e
                 continue
-            now[path] = {"hash": h, "stamp": stamp, "head": lines, **({"private": hide} if hide else {"shown": e["shown"]} if e and e.get("shown") and not giveaway(e) else {})}
+            now[path] = {"hash": h, "stamp": stamp, "head": lines, **({"private": hide} if hide else {"shown": e["shown"]} if e and e.get("shown") else {})}
             if e and e.get("by") in {"agent", "hand"}:
                 now[path].update({k: e[k] for k in ("title", "note", "at", "by") if k in e})
             elif top.get("title") or top.get("description"):

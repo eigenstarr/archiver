@@ -257,6 +257,38 @@ class RandomEdits(Case):
             self.assertEqual(play(seed), [])
 
 
+class RandomForms(Case):
+    """Lines of labels with their numbers behind or below them. A private number never gets through, whatever else stands beside it."""
+    TAX = ["SSN", "SSN:", "SS#", "SS No.", "S.S.N.", "Social security number", "Employee's social security number", "Tax ID", "tax_id:", "Taxpayer identification number (TIN)", "PAYER'S TIN", "Recipient's identification number", "EIN:", "Employer I.D. number",
+               "Partner's identifying number"]
+    ROUTING = ["Routing number", "ABA no.", "RTN"]
+    ACCOUNT = ["Account", "account:", "Account #", "Account number", "Acct", "Acct:", "Acct #", "Acct. no.", "Checking account", "bank_account"]
+    OTHER = ["Invoice number", "Order no.", "Customer:", "Customer ID", "Customer: Jo Birch,", "Claim number", "Policy #", "Case no. 4471", "Reference", "Name", "Phone", "Date", "Form W-9", "Jo Birch", "……", "Amount due"]
+    VALUES = ["4471", "WC-2025-88", "Jo Birch", "212-555-0147", "2025-12-31", "88", "HO-88-B", "61,000.00", "…", ""]
+
+    def test_no_private_number_gets_through(self):
+        r = random.Random(1)
+        for _ in range(15_000):
+            private = [(x, r.choice(["987654321", "987-65-4321", "98-7654321"])) for x in r.sample(self.TAX, r.randint(0, 2))] + [(x, "987654321") for x in r.sample(self.ROUTING, r.random() < 0.3)]
+            private += [(r.choice(self.ACCOUNT), r.choice(["9876543210987", "9876-5432-1098"]))] * (not private or r.random() < 0.3)
+            columns = private + [(x, r.choice(self.VALUES)) for x in r.sample(self.OTHER, r.randint(0, 3))]
+            r.shuffle(columns)
+            gap = r.choice([" ", "  ", " | ", ", "])
+            if r.random() < 0.7:
+                lines = [gap.join(a for a, _ in columns), gap.join(b for _, b in columns if b or gap == " | ")]  # a table keeps its empty cells
+            else:
+                lines = [gap.join(f"{a} {b}" for a, b in columns)]
+            text = "\n".join(T.tidy(x).strip(" #*-") for x in ["First Bank", *lines, r.choice(["Thank you", "Invoice 555666777"])])  # as `head` gives them
+            self.assertNotRegex(T.blank(text), "987|7654|5432|1098", text)
+
+    def test_the_numbers_of_other_things_stay(self):
+        r = random.Random(2)
+        for _ in range(3_000):
+            labels = r.sample(self.OTHER, r.randint(1, 4))
+            text = "\n".join(["First Bank", " ".join(labels).replace("Form W-9", "Form"), "555666777 " + r.choice(self.VALUES)])
+            self.assertEqual(T.blank(text), text)
+
+
 if __name__ == "__main__":
     bad = [x for x in map(play, range(*(map(int, sys.argv[1:] or ["200"])))) if x]
     for b in bad[:3]:

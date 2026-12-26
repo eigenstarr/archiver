@@ -249,12 +249,20 @@ class PrivateThings(Case):
         "Customer: Jo Birch, SSN\n987654321": "Customer: Jo Birch, SSN; …", "Claim number Social security number\n987654321": "Claim number Social security number; …",
         "Case no. 4471 Taxpayer identification number\n987654321": "Case no. 4471 Taxpayer identification number; …", "Employee's social security number Case no.\n987654321": "Employee's social security number Case no.; …",
         "Claim number Social security number\nWC-2025-88 987654321": "Claim number Social security number; WC-2025-88 …", "Customer no. PAYER'S TIN RECIPIENT'S TIN\n88 12-3456789 987654321": "Customer no. PAYER'S TIN RECIPIENT'S TIN; 88 … …",
+        "Claim no. 88 SS#\n987654321": "Claim no. 88 SS; …", "Customer: Jo Form W-9\n987654321": "Customer: Jo Form W-9; …", "Customer: Jo, SSN\nClaim 987654321": "Customer: Jo, SSN; Claim …",
+        "Claim number …… Social security number ……\n987654321": "Claim number …… Social security number ……; …", "Customer: Jo Birch, Form W-9 Tax ID…\n987654321": "Customer: Jo Birch, Form W-9 Tax ID…; …",
+        "Claim number SSN\n12-3456789 987654321": "Claim number SSN; … …",
         "Form W-9 SSN 987.65.4321.": "Form W-9 SSN ….",
         "Form W-9\n9 8 7\n6 5\n4 3 2 1\nor 1 2 – 3 4 5 6 7 8 9": "Form W-9; …; …; …; or …",
         "Jo SS# 987-65-4321": "Jo SS# …", "Jo SS No. 987654321": "Jo SS No. …", "Jo S.S.N. 987-65-4321": "Jo S.S.N. …", "Jo S.S. No. 987-65-4321": "Jo S.S. No. …", "Employer I.D. number 12-3456789": "Employer I.D. number …", "FormW-2 Jo 987-65-4321": "FormW-2 Jo …",
         "Form 1120S for Alder LLC, 12-3456789": "Form 1120S for Alder LLC, …",
         "Schedule K-1 (Form 1065)\nPartner's identifying number\n123-45-6789": "Schedule K-1 (Form 1065); Partner's identifying number; …"}
     BANKS = {
+        "First Bank\nCustomer ID 4471 account #\n000123456789": "First Bank; Customer ID 4471 account; …", "First Bank\nCustomer ID 4471 Acct #\n000123456789": "First Bank; Customer ID 4471 Acct; …",
+        "First Bank\nCustomer: Jo Birch, account:\n000123456789": "First Bank; Customer: Jo Birch, account:; …", "First Bank\nCustomer: Jo Birch, Acct:\n000123456789": "First Bank; Customer: Jo Birch, Acct:; …",
+        "First Bank statement\nCustomer # account #\n4471 000123456789": "First Bank statement; Customer # account; …", "First Bank statement\nCustomer # Acct #\n4471 000123456789": "First Bank statement; Customer # Acct; …",
+        "First Bank\nCustomer: Jo Birch, checking account\n000123456789": "First Bank; Customer: Jo Birch, checking account; …", "First Bank\nCustomer: Jo Birch, checking Acct\n000123456789": "First Bank; Customer: Jo Birch, checking Acct; …",
+        "First Bank\nInvoice no. 88, pay to account:\n000123456789": "First Bank; Invoice no. 88, pay to account:; …", "First Bank\nInvoice no. 88, pay to Acct:\n000123456789": "First Bank; Invoice no. 88, pay to Acct:; …",
         "First Bank\nCustomer ID 4471 Account number\n000123456789": "First Bank; Customer ID 4471 Account number; …",
         "First Bank\nRouting number\nAccount number\nAccount type\n021000021\n000123456789\nChecking": "First Bank; Routing number; Account number; Account type; …; …; Checking",
         "Routing number Account number Type\n021000021 000123456789 Checking": "Routing number Account number Type; … … Checking",
@@ -265,7 +273,7 @@ class PrivateThings(Case):
     TABLES = {"Name,SSN;Jo Birch,123456789;Al Moss,987654321": "Name | SSN; Jo Birch | …; Al Moss | …", "SSN,123-45-6789": "SSN | …", "Tax ID,Jo;123456789,x": "Tax ID | Jo; … | x",
               "Bank,Routing,Account;First,021000021,000123456789": "Bank | Routing | Account; First | … | …", "Invoice,Tax ID;555666777,123456789": "Invoice | Tax ID; 555666777 | …",
               "Name,ein;Alder,12-3456789": "Name | ein; Alder | …",
-              "Name,SSN,Note;Jo,123456789,;Al,987654321,x": "Name | SSN | Note; Jo | …; Al | … | x", "One,Two;SSN,Name;123456789,Jo": "One | Two; SSN | Name; … | Jo"}
+              "Name,Phone,SSN;Jo,,123456789;,,987654321": "Name | Phone | SSN; Jo | | …; | | …", "Name,SSN,Note;Jo,123456789,;Al,987654321,x": "Name | SSN | Note; Jo | …; Al | … | x", "One,Two;SSN,Name;123456789,Jo": "One | Two; SSN | Name; … | Jo"}
     DIGITS = "987|5678|54321|9 8 7|3 2 1|3 4 5|4321|123.?45|6789|3456|021000021|000123|0001"
 
     def test_tax_and_bank_numbers_are_left_out(self):
