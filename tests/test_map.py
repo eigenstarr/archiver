@@ -344,6 +344,25 @@ class WhileWeRun(Case):
         self.assertFalse((self.root / ".archiver").exists())
 
 
+class LinesNextToAnEditedOne(Case):
+    def test_folders_keep_their_descriptions(self):
+        self.put("a.txt"), self.put("Acme/b.txt"), self.run_tool("init")
+        self.run_tool("describe", "Acme", "Everything for the client Acme"), self.run_tool("new", "Trips", "Plans for trips")
+        f = self.root / "index.md"
+        f.write_text(self.index().replace("[a.txt](a.txt)", "[My own words](a.txt) - ask Bob"), "utf-8")
+        for _ in range(2):
+            self.run_tool("update")
+            for words in ("My own words", "ask Bob", "Everything for the client Acme", "Plans for trips"):
+                self.assertIn(words, self.index())
+
+    def test_a_folder_loses_the_one_that_was_taken_out(self):
+        self.put("Acme/b.txt"), self.run_tool("init"), self.run_tool("describe", "Acme", "Everything for the client Acme")
+        f = self.root / "index.md"
+        f.write_text(self.index().replace(" - Everything for the client Acme", ""), "utf-8")
+        self.run_tool("update")
+        self.assertNotIn("Everything", self.index())
+
+
 class Undo(Case):
     def test_keeps_a_folder_that_someone_asked_for(self):
         self.put("a.txt"), self.run_tool("init"), self.run_tool("new", "Trips/Norway", "The trip")

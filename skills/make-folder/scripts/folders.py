@@ -1202,7 +1202,7 @@ class Folder:
     def named(self, note):
         """The files that a note names from the top of the setup, as in "replaced by /Downloads/scan.pdf": (start, end, path)."""
         for m in NAMED.finditer(note):
-            rest = note[m.end():m.end() + 1000]
+            rest = note[m.end():m.end() + 1000].split("\n", 1)[0]
             whole = (n for n in range(len(rest), 0, -1) if not rest[n - 1].isspace() and not MORE.match(rest, n))
             n = next((n for n in whole if plainly(rest[:n]) in self.here or plainly(rest[:n]) in self.known), 0)  # the longest name counts
             if not n and (new := FILE_NAME.match(rest)) and new[1] in self.dirs:  # one we never knew, or have forgotten
@@ -1347,7 +1347,7 @@ class Folder:
                     if note and folders.get(path) != note:
                         folders[path] = note
                         self.state["typed"] += [path] * (path not in self.state["typed"])
-                    elif not unfamiliar:
+                    elif not note and not unfamiliar:
                         folders.pop(path, None)
                 elif gone.get(path, {}).get("waiting") or (not self.agrees(path, title, note) if path in self.past else note or not self.fresh):
                     gone[path] = {**gone.get(path, {"hash": "~lost"}), "title": title, "note": note, "at": "?", "by": "hand", "waiting": written}
@@ -1552,7 +1552,8 @@ class Folder:
         """The lines in folder d that a person wrote."""
         files, folders = self.state["files"], self.state["folders"]
         return {"Folders": [entry(name(p), p[len(d):], folders[p]) for p in sorted({*self.state["typed"]} & folders.keys() & self.places) if parent(p) == d],
-                "Files": [entry(e["title"], name(p), e.get("note", "") + f" {CHANGED}" * (e.get("at") != e["hash"])) for p, e in files.items() if e.get("by") == "hand" and parent(p) == d]}
+                "Files": [entry(e["title"], name(p), e.get("note", "") + f" {CHANGED}" * (e.get("at") != e["hash"])) for p, e in files.items()
+                          if e.get("by") == "hand" and parent(p) == d and (e.get("note") or e["title"] != name(p))]}  # without our records, a bare file name looks typed
 
     def place(self, p, url):
         """The line for something we list but don't enter or follow."""

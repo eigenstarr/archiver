@@ -349,6 +349,7 @@ class Rows(Case):
         for name, data in (("a.pdf", pdf), ("a.eml", bytes(mail(files=[("a.pdf", pdf, "application/pdf")])))):
             out = self.read(data, name).splitlines()
             head, acme, bolt = (next(x for x in out if w in x) for w in ("Client", "Acme", "Bolt"))
+            self.assertTrue("845" in acme and "700" in bolt and "New" in head, out)
             self.assertLess(abs(acme.index("845") - head.index("New")), 4, out)
             self.assertLess(abs(bolt.index("700") - head.index("Old")), 4, out)
             self.assertLess(len(head), 45)
