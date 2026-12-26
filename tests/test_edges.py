@@ -238,8 +238,8 @@ class Find(Case):
     def test_says_when_a_file_was_searched_only_in_part(self):
         t = tool()
         self.put("big.txt", "x " * 3000)
-        self.assertTrue(t.partial(self.root / "big.txt", 1000))
-        self.assertFalse(t.partial(self.root / "big.txt", 100_000))
+        self.assertTrue(t.look(self.root / "big.txt", 1000)[2])
+        self.assertFalse(t.look(self.root / "big.txt", 100_000)[2])
 
     def test_an_awkward_page_does_not_hang(self):
         self.put("page.html", "<style " * 40_000 + "<" * 40_000)

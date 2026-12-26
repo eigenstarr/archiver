@@ -14,7 +14,7 @@ root = next((d for d in (cwd, *cwd.parents) if (d / ".archiver").is_dir()), None
 if root:
     r = subprocess.run([sys.executable, str(tool), "update"], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
     print(f"""This folder is indexed.
-- To find or answer anything from its files, start with `folders find WORDS`. It searches the indexes and the text inside Word and PDF files, which a plain text search can't. Then `folders read FILE FILE` prints the ones that decide it.
+- To find or answer anything from its files, start with `folders find WORDS`. It searches the indexes and the text inside Word, Excel, PowerPoint, PDF and email, which a plain text search can't. Then `folders read FILE FILE` prints the ones that decide it.
 - Before you write a document of any kind here, load the make-file skill, so that it can be found later. Same for make-folder.
 - {root}/index.md is the way in for browsing.
 Changes since last time:

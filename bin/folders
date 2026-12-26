@@ -5,8 +5,8 @@ Uses no AI and no network. Never changes, moves or renames your files: it writes
 index.md files, a section in AGENTS.md, and its own records in .archiver/.
 
   folders init [DIR]                       set up a folder; prints a worklist for the agent
-  folders find WORDS                       files about something, searching inside Word and PDF files too
-  folders read FILES                       print the text of files, Word and PDF included
+  folders find WORDS                       files about something, searching inside Word, Excel, PowerPoint, PDF and email too
+  folders read FILES                       print the text of files of the same kinds
   folders update                           bring every index up to date; prints what changed
   folders check                            the same report, writing nothing
   folders describe FILE "title" ["note"]   say what a file is (or pipe lines: FILE | title | note)
@@ -17,19 +17,27 @@ import argparse
 import concurrent.futures
 import contextlib
 import datetime as dt
+import decimal
+import email
+import email.header
+import email.message
+import functools
 import gzip
 import hashlib
 import html
+import io
 import itertools
 import json
 import math
 import os
 import pathlib
+import posixpath
 import re
 import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
@@ -66,6 +74,7 @@ SEALED = set("""
 SKIPPED = {"node_modules", "__pycache__"}
 BIG = 50_000_000
 DEPTH = 20_000_000  # how far into a file we read its text
+READER = 2  # goes up when files read differently than before; then those in AGAIN are read once more
 # Text like this is never copied into an index or our records.
 SECRET_NAME = re.compile(r"(?i)secret(?!ar)|credential|passw|api.?key|^id_(rsa|dsa|ecdsa|ed25519)$|\.(pem|p12|pfx|ppk|kdbx|jks|keystore|env)$")
 PASSWORD = r"password|passwd|passphrase|passcode|passwort|kennwort|mot de passe|contraseña|\bsenha\b"
@@ -96,7 +105,23 @@ def decode(data):
 
 PLAIN = {".txt", ".md", ".csv", ".tsv", ".eml", ".html", ".htm", ".json", ".rtf"}
 TAGGED = {".html", ".htm", ".xml", ".svg"}
-OFFICE = {".docx": r"word/document\.xml", ".xlsx": r"xl/sharedStrings\.xml", ".pptx": r"ppt/slides/slide\d+\.xml", ".odt": r"content\.xml", ".ods": r"content\.xml"}
+WORD, EXCEL, SLIDES, OPEN = {".docx", ".docm"}, {".xlsx", ".xlsm"}, {".pptx"}, {".odt", ".ods"}
+PACKED = {*WORD, *EXCEL, *SLIDES, *OPEN, ".pdf"}
+AGAIN = {*WORD, *EXCEL, *SLIDES, ".odt", ".eml"}
+OLD = {".doc": "docx", ".xls": "xlsx", ".ppt": "pptx", ".msg": ""}  # what we can't read, and what to turn it into
+# For attachments without a name.
+KINDS = {"wordprocessingml": ".docx", "spreadsheetml": ".xlsx", "presentationml": ".pptx", "opendocument.text": ".odt", "opendocument.spreadsheet": ".ods", "pdf": ".pdf", "html": ".html", "rtf": ".rtf"}
+# Excel's own number formats, by number, in the few shapes that shape() tells apart.
+FORMATS = {**dict.fromkeys([1, 3, 37, 38, 41, 42], "0"), **dict.fromkeys([2, 4, 39, 40, 43, 44], "0.00"), 9: "0%", 10: "0.00%", 22: "d h", 46: "[h]",
+           **dict.fromkeys([14, 15, 16, 17, *range(27, 37), *range(50, 59)], "d"), **dict.fromkeys([18, 19, 20, 21, 45, 47], "h")}
+MAIL = {"subject", "from", "to", "cc", "bcc", "date", "reply-to", "return-path", "received", "message-id", "mime-version", "content-type", "content-transfer-encoding", "x-unsent"}
+# What a person sees in Word and PowerPoint files. Everything else between tags is left out: deleted text, field codes, positions of drawings.
+SEEN = re.compile(r"""<(?:\w+:)?(?:t(?:\s[^<>]*)?>([^<]*)|textpath\b[^<>]*?\sstring="([^"]*)"|(br|cr|tab|noBreakHyphen|comment)\b([^<>]*)>)|</(?:\w+:)?p>""")
+UNSEEN = re.compile(r"""<w:moveFrom(?:\s[^<>]*)?(?<!/)>.*?(?:</w:moveFrom>|\Z)|<a:fld\b[^<>]*type="slidenum".*?(?:</a:fld>|\Z)""", re.S)
+STRING = re.compile(r"<t(?:\s[^<>]*)?>([^<]*)</t>")
+CELL = re.compile(r"<c\b([^<>]*?)(?:/>|>(.*?)(?:</c>|\Z))", re.S)
+SETTING = re.compile(r"""\b(\w+)=["']([^"']*)""")
+VALUE = re.compile(r"<v\b[^<>]*>([^<]*)</v>")
 
 
 def plain(data):
@@ -111,47 +136,353 @@ def plain(data):
     return b"\0" not in data
 
 
-def text(path, size=DEPTH):
-    """The text of a file as far as we can read it without help, or "" for scans, photos and the like."""
-    path = pathlib.Path(path)
-    ext = path.suffix.lower()
+def attributes(tag):
+    return {k.rpartition(":")[2]: html.unescape(v) for k, _, v in re.findall(r"""(?<![\w:.-])([\w:.-]+)=(["'])(.*?)\2""", tag, re.S)}
+
+
+def wording(xml):
+    """The text of one part of a Word or PowerPoint file."""
+    def said(m):
+        if m[3]:
+            return {"br": "\n", "cr": "\n", "tab": "" if "=" in m[4] else "\t", "noBreakHyphen": "-", "comment": "Comment: "}[m[3]]  # a tab with settings is a tab stop
+        return m[1] if m[1] is not None else (m[2] or "") + "\n"
+    return html.unescape("".join(map(said, SEEN.finditer(UNSEEN.sub("", xml)))))
+
+
+def once(parts):
+    """Every line only once: Word keeps separate headers for the first, the odd and the even pages."""
+    return "\n".join(dict.fromkeys(x for part in parts for x in part.splitlines() if x.strip()))
+
+
+def untagged(page):
+    page = re.sub(r"<(script|style)\b[^<>]*>.*?(?:</\1\s*>?|\Z)", " ", page, flags=re.S | re.I)
+    return html.unescape(re.sub(r"<[^<>]+>", " ", page))
+
+
+def string(xml):
+    """The text of one string in an Excel file, which may be in pieces with their own looks."""
+    s = html.unescape("".join(STRING.findall(re.sub(r"<rPh\b.*?(?:</rPh>|\Z)", "", xml, flags=re.S) if "<rPh" in xml else xml)))
+    return " ".join((re.sub(r"_x(00[0-9A-Fa-f]{2})_", lambda m: chr(int(m[1], 16)), s) if "_x" in s else s).split())
+
+
+def shape(code):
+    """What an Excel number format shows: (date, time, hours that go on past 24, percent, digits before the point, digits after it)."""
+    long = bool(re.search(r"\[[hms]+\]", code, re.I))
+    code = re.sub(r'"[^"]*"|\\.|_.|\*.|\[[^\]]*\]', "", code).split(";")[0].lower()
+    clock = long or bool(re.search("[hs]", code))
+    m = re.fullmatch(r"[^0#?]*([#0?,]*[0#?])(?:\.([0#?]+))?[^0#?.,e/]*", code)
+    return bool(re.search("[yd]", code) or "m" in code and not clock), clock, long, "%" in code, m[1].count("0") if m else 0, len(m[2] or "") if m else None
+
+
+@functools.lru_cache(10_000)
+def figure(value, shape, epoch):
+    """A number from an Excel cell, the way a person sees it."""
+    day, clock, long, percent, before, after = shape
     try:
-        if not path.is_file():  # reading a pipe would wait for ever
-            return ""
-        if ext in OFFICE:
-            with zipfile.ZipFile(path) as z:
-                xml = "\n".join(z.open(n).read(min(size * 10, BIG)).decode("utf-8", "replace") for n in z.namelist() if re.fullmatch(OFFICE[ext], n))
-            return html.unescape(re.sub(r"<[^<>]+>", "", re.sub(r"</w:p>|<w:br/>|</si>|</a:p>|</text:p>", "\n", xml)))[:size]
+        x = float(value)
+        if (day or clock) and x >= 0 and (x >= 1 or not day):
+            days, seconds = divmod(round(x * 86400), 86400)
+            if long:
+                days, seconds = 0, seconds + days * 86400
+            when = f"{seconds // 3600:02}:{seconds // 60 % 60:02}" + (f":{seconds % 60:02}" if seconds % 60 else "")
+            if not day:
+                return when
+            # Excel believes there was a 29 February 1900, so the days before it are off by one.
+            date = (dt.date(1904, 1, 1) if epoch else dt.date(1899, 12, 31 if days < 60 else 30)) + dt.timedelta(days)
+            return f"{date} {when}" if clock else str(date)
+        d = decimal.Decimal(f"{x:.15g}") * (100 if percent else 1)
+        if after is not None:
+            d = d.quantize(decimal.Decimal(1).scaleb(-after), decimal.ROUND_HALF_UP)
+        s = f"{abs(d):f}"
+        s = s.rstrip("0").rstrip(".") if "." in s else s
+        whole, point, rest = s.partition(".")
+        return ("-" if d < 0 else "") + whole.zfill(before) + point + rest + ("%" if percent else "")
+    except (ValueError, ArithmeticError):
+        return value
+
+
+def wordy(s):
+    """Whether a cell holds words, and not a sum, a date or a number typed as text."""
+    digits, letters = (sum(map(f, s)) for f in (str.isdigit, str.isalpha))
+    return letters > max(3, digits) if digits else letters > 0
+
+
+def charset(data, name):
+    name = {"us-ascii": "", "iso-8859-1": "cp1252", "gb2312": "gb18030"}.get((name or "").lower(), name)  # what they mean in practice
+    try:
+        return data.decode(name) if name else decode(data)
+    except UnicodeError:
+        return decode(data) if name.lower().startswith("utf") else data.decode(name, "replace")
+    except (LookupError, ValueError):
+        return decode(data)
+
+
+def heading(raw):
+    """One line from the top of an email, as its reader sees it."""
+    raw = " ".join(decode(raw.encode("utf-8", "surrogateescape")).split())
+    with contextlib.suppress(Exception):
+        if len(raw) < 20_000:  # one that is far too long can take for ever
+            return "".join(x if isinstance(x, str) else charset(x, name) for x, name in email.header.decode_header(raw))
+    return raw
+
+
+class Reader:
+    """One look inside a file. A brief one is for an index: only the start, and no figures from a spreadsheet."""
+
+    def __init__(self, size=DEPTH, brief=False):
+        self.size, self.brief, self.cut, self.missed = size, brief, False, []
+        self.left = BIG // 10 if brief else BIG  # counts what comes out, because a small file can unpack to one that fills the memory
+
+    def chunks(self, f, ext, path=None):
+        """The text of an open file, piece by piece."""
         if ext == ".pdf":
-            if not shutil.which("pdftotext"):
-                return ""
-            pages = ["-l", "1"] if size < 10_000 else []
-            return decode(subprocess.run(["pdftotext", *pages, str(path), "-"], capture_output=True, timeout=30).stdout)[:size]
-        with path.open("rb") as f:
+            yield self.pdf(f, path)
+        elif ext in PACKED:
+            with zipfile.ZipFile(f) as z:
+                yield from self.sheets(z) if ext in EXCEL else self.pages(z, ext)
+        else:
+            limit = max(self.size, 1 << 20) if ext == ".eml" else self.size  # an email can start with pages of postmarks
             data = f.read(4096)
             if ext not in PLAIN and not plain(data):
-                return ""
-            out = decode(data[:size] + (f.read(size - 4096) if size > 4096 else b""))
-        if ext in TAGGED:
-            out = re.sub(r"<(script|style)\b[^<>]*>.*?(?:</\1|\Z)", " ", out, flags=re.S | re.I)
-            out = html.unescape(re.sub(r"<[^<>]+>", " ", out))
-        if ext == ".rtf":
-            out = re.sub(r"\{\\(?:fonttbl|colortbl|stylesheet|info|\*)(?:[^{}]|\{[^{}]*\})*\}", "", out)
-            out = re.sub(r"[{}]|\\'..|\\[a-z]+-?\d* ?", "", re.sub(r"\\(par|line)\b ?", "\n", out))
-        return out
+                return
+            data = data[:limit] + (f.read(limit - 4096) if limit > 4096 else b"")
+            self.cut = self.cut or bool(f.read(1))
+            if ext == ".eml":
+                raw = decode(data).encode() if data.startswith((b"\xff\xfe", b"\xfe\xff")) else data
+                m = email.message_from_bytes(raw.lstrip(b"\xef\xbb\xbf\r\n\t "))
+                if len(MAIL & {k.lower() for k in m.keys()}) > 1:
+                    yield from self.mail(m)
+                    return
+            out = decode(data)
+            if ext in TAGGED:
+                out = untagged(out)
+            if ext == ".rtf":
+                out = re.sub(r"\{\\(?:fonttbl|colortbl|stylesheet|info|\*)(?:[^{}]|\{[^{}]*\})*\}", "", out)
+                out = re.sub(r"[{}]|\\'..|\\[a-z]+-?\d* ?", "", re.sub(r"\\(par|line)\b ?", "\n", out))
+            yield out
+
+    def pdf(self, f, path):
+        if not shutil.which("pdftotext"):
+            return ""
+        if not path:  # attached to an email, and not every pdftotext reads from a pipe
+            with tempfile.TemporaryDirectory() as d:
+                path = pathlib.Path(d, "a.pdf")
+                path.write_bytes(f.read())
+                return self.pdf(f, path)
+        return decode(subprocess.run(["pdftotext", *(["-l", "1"] if self.brief else []), str(path), "-"], capture_output=True, timeout=30).stdout)
+
+    def part(self, z, name, share=1):
+        """One file inside an Office file, as far as we go, or "" when it isn't there."""
+        limit = int(self.left * share)
+        try:
+            with z.open(name) as f:
+                data = f.read(limit + 1)
+        except KeyError:
+            return ""
+        if len(data) > limit:
+            self.cut, data = True, data[:data.rfind(b">", 0, limit) + 1]
+        self.left -= len(data)
+        return decode(data)
+
+    def parts(self, z, pattern):
+        """Parts by the number in their name, so that slide 2 comes before slide 10."""
+        for n in sorted({n for n in z.namelist() if re.fullmatch(pattern, n)}, key=lambda n: [int(x) for x in re.findall(r"\d+", n)]):
+            yield n, self.part(z, n)
+
+    def links(self, z, name):
+        """What a part points to: [(id, kind, name of the other part)]"""
+        folder, _, file = name.rpartition("/")
+        tags = map(attributes, re.findall(r"<(?:\w+:)?Relationship\s([^<>]*)>", self.part(z, f"{folder}/_rels/{file}.rels")))
+        return [(a.get("Id"), a.get("Type", "").rpartition("/")[2], posixpath.normpath(posixpath.join("/" + folder, a.get("Target", "")))[1:]) for a in tags]
+
+    def pages(self, z, ext):
+        if ext in WORD:
+            yield once(wording(x) for _, x in self.parts(z, r"word/header\d*\.xml"))
+            for n in ("document", "footnotes", "endnotes", "comments"):
+                for _, x in self.parts(z, rf"word/{n}\d*\.xml"):
+                    yield wording(x)
+            yield once(wording(x) for _, x in self.parts(z, r"word/footer\d*\.xml"))
+        elif ext in SLIDES:
+            for n, x in self.parts(z, r"ppt/slides/slide\d+\.xml"):
+                yield wording(x)
+                for _, kind, notes in self.links(z, n):
+                    said = wording(self.part(z, notes)).strip() if kind == "notesSlide" else ""
+                    if said:
+                        yield "Notes: " + said
+        else:
+            def flat(xml):
+                xml = re.sub(r"<text:tracked-changes\b.*?(?:</text:tracked-changes>|\Z)", "", xml, flags=re.S)  # deleted text
+                xml = re.sub(r"<text:(?:s|tab)\b[^<>]*>", " ", re.sub(r"</text:[ph]>|<text:line-break/>", "\n", xml))
+                return html.unescape(re.sub(r"<[^<>]+>", "", xml))
+            styles = self.part(z, "styles.xml", 0.2) if ext == ".odt" else ""
+            around = re.findall(r"<style:((header|footer)(?:-left|-first)?)(?:\s[^<>]*)?(?<!/)>(.*?)(?:</style:\1>|\Z)", styles, re.S)
+            yield once(flat(x) for _, kind, x in around if kind == "header")
+            yield flat(self.part(z, "content.xml"))
+            yield once(flat(x) for _, kind, x in around if kind == "footer")
+
+    def sheets(self, z):
+        """An Excel file: a line for every row, with an empty line in between, so that `find` can show the row it found."""
+        def part(name, share=1):
+            xml = self.part(z, name, share)
+            return re.sub(r"(</?)\w+:", r"\1", xml) if re.match(r"\s*(?:<\?.*?\?>\s*)?<\w+:", xml, re.S) else xml  # some programs write <x:row> for <row>
+        main = next((n for n in z.namelist() if re.fullmatch(r"xl/workbook\d*\.xml", n)), "xl/workbook.xml")
+        top, links = part(main), self.links(z, main)
+        where = {id_: name for id_, kind, name in links if kind == "worksheet"}
+        tabs = [(a.get("name", ""), where[a["id"]]) for a in map(attributes, re.findall(r"<sheet\s([^<>]*)>", top)) if a.get("id") in where]
+        tabs = tabs or [("", n) for n in z.namelist() if re.fullmatch(r"xl/worksheets/[^/]+\.xml", n)]
+        named = {kind: name for _, kind, name in links}
+        styles = part(named.get("styles", "xl/styles.xml"), 0.2)
+        codes = {a.get("numFmtId"): a.get("formatCode", "") for a in map(attributes, re.findall(r"<numFmt\s(.*?)(?:/>|\Z)", styles, re.S))}
+        used = [attributes(x).get("numFmtId", "0") for x in re.findall(r"<xf\b([^<>]*)>", (re.findall(r"<cellXfs\b.*?(?:</cellXfs>|\Z)", styles, re.S) or [""])[0])]
+        looks = [shape(codes.get(n) or FORMATS.get(int(n), "")) for n in used] or [shape("")]
+        shared = [string(x) for x in re.findall(r"<si\b[^<>]*?(?:/>|>(.*?)(?:</si>|\Z))", part(named.get("sharedStrings", "xl/sharedStrings.xml"), 0.8), re.S)]
+        epoch, any_, words = bool(re.search(r"""date1904=["'](?:1|true)""", top)), False, False
+
+        def value(a, inner):
+            nonlocal any_
+            kind = a.get("t", "n")
+            v = VALUE.search(inner)
+            v = html.unescape(v[1]).strip() if v else ""
+            if kind == "inlineStr":
+                v = string(inner)
+            elif kind == "s":
+                v = shared[int(v)] if v.isdecimal() and int(v) < len(shared) else ""
+            any_ = any_ or bool(v)
+            if self.brief:  # a formula can put a sum in a sentence
+                return v if kind in {"s", "inlineStr"} and wordy(v) else ""
+            if kind == "b":
+                return "TRUE" if v == "1" else "FALSE"
+            if kind == "d":
+                return v.partition("T")[0] or v
+            if kind == "n" and v:
+                style = int(a.get("s", 0))
+                return figure(v, looks[style] if style < len(looks) else looks[0], epoch)
+            return " ".join(v.split())
+
+        for title, name in tabs:
+            xml = part(name)
+            if len(tabs) > 1 and not self.brief:
+                yield f"Sheet: {title}\n"
+            first = re.search(r'<dimension\s+ref="([A-Z]+)', xml[:5000])
+            first = column(first[1]) if first else 1
+            for row in re.finditer(r"<row\b[^<>]*>(.*?)(?:</row>|\Z)", xml, re.S):
+                cells, at = [], first
+                for a, inner in CELL.findall(row[1]):
+                    a = dict(SETTING.findall(a))
+                    here = column(a["r"].rstrip("0123456789")) if "r" in a else at
+                    v = value(a, inner)
+                    if v:  # a blank cell keeps its place, so that a sum stays under its heading
+                        cells += [""] * (0 if self.brief else min(here - at, 50)) + [v]
+                        at = here + 1
+                    elif "r" not in a:
+                        cells, at = cells + [""], at + 1
+                if any(cells):
+                    words = True
+                    yield " | ".join(x for x in cells if x or not self.brief) + "\n"
+            for _, kind, name in self.links(z, name) if not self.brief else ():
+                for a, inner in re.findall(r"<comment\b([^<>]*)>(.*?)(?:</comment>|\Z)", part(name) if kind == "comments" else "", re.S):
+                    note = re.sub(r"^\[Threaded comment\].*?Comment: ?", "", string(inner))  # what new versions of Excel tell old ones
+                    yield f"Comment on {attributes(a).get('ref', 'a cell')}: {note}\n"
+        if self.brief and any_ and not words:
+            yield "Only numbers"
+
+    def mail(self, m):
+        raw = {k.lower(): v for k, v in reversed(list(m.raw_items()))}
+        for k in ("Subject", "From", "To", "Cc", "Date"):
+            if raw.get(k.lower(), "").strip():
+                yield heading(raw[k.lower()]) if self.brief and k == "Subject" else f"{k}: {heading(raw[k.lower()])}"
+        body, files = self.letter(m)
+        yield "\n" + body
+        for x in files:
+            yield from self.attached(x)
+
+    def letter(self, m):
+        """What the sender wrote, and the parts that came with it."""
+        kind, sort = m.get_content_type(), m.get_content_maintype()
+        if m.is_multipart() and sort == "multipart":
+            inner = [(x.get_content_type() != "text/plain", *self.letter(x)) for x in m.get_payload()]
+            texts = [(rich, body) for rich, body, _ in inner if body.strip()]
+            if kind == "multipart/alternative":  # the same words twice, plain and as a web page
+                texts = sorted(texts, key=lambda x: x[0])[:1]
+            return "\n\n".join(body for _, body in texts), [f for _, _, files in inner for f in files]
+        if sort not in {"text", "multipart"} or m.get_filename() or m.get_content_disposition() == "attachment":
+            return "", [m]
+        body = charset(m.get_payload(decode=True) or b"", m.get_content_charset())
+        if kind == "text/html":
+            body = re.sub(r"<!--.*?(?:-->|\Z)", " ", body, flags=re.S)
+            body = untagged(re.sub(r"(?i)<br\b[^<>]*>|</(?:p|div|tr|li|h\d|table|blockquote)>", "\n", body))
+        return body, []
+
+    def attached(self, m):
+        """An attachment: its name, then its text. One that we can't read goes in `missed`, after whether it is likely a logo or a signature."""
+        kind, found = m.get_content_type(), False
+        name = tidy(heading(m.get_filename() or "")) or ("forwarded message" if kind == "message/rfc822" else f"unnamed {kind}")
+        yield f"\nAttachment: {name}"
+        if self.brief:
+            return
+        try:
+            packing = str(m.get("content-transfer-encoding", "")).strip().lower()
+            data = m.get_payload(decode=True)
+            if data is None and packing in {"base64", "quoted-printable"}:  # against the rules for a message, but some programs do it
+                outer = email.message.Message()
+                outer["Content-Transfer-Encoding"] = packing
+                outer.set_payload("\n".join(map(str, m.get_payload())))
+                data = outer.get_payload(decode=True)
+            elif data is None and kind != "message/rfc822":
+                data = "\n".join(map(str, m.get_payload())).encode("utf-8", "replace")
+            ext = pathlib.PurePath(name).suffix.lower()
+            if ext not in {*PACKED, *PLAIN}:
+                ext = next((e for k, e in KINDS.items() if k in kind), ext)
+            if data and m.get_content_maintype() == "text" and ext not in PACKED and b"\0" not in data:
+                data = charset(data, m.get_content_charset()).encode("utf-8", "replace")
+            if kind == "message/rfc822":
+                chunks = self.mail(m.get_payload(0) if data is None else email.message_from_bytes(data))
+            else:
+                chunks = self.chunks(io.BytesIO(data), ext)
+            for x in chunks:
+                found = found or bool(x.strip())
+                yield x
+        except Exception:
+            found = False
+        if not found:
+            self.missed.append(("signature" in kind or bool(m["content-id"]) and m.get_content_disposition() != "attachment", name))
+
+
+@functools.lru_cache(1000)
+def column(letters):
+    """'A' -> 1, 'AB' -> 28"""
+    n = 0
+    for c in letters:
+        n = n * 26 + ord(c) - 64
+    return n
+
+
+def look(path, size=DEPTH, brief=False):
+    """The text of a file as far as we can read it without help, or "" for scans, photos and the like.
+    With it: the parts inside that we can't read, and whether there is more than we read."""
+    path, r, out, n = pathlib.Path(path), Reader(size, brief), [], 0
+    try:
+        if path.is_file():  # reading a pipe would wait for ever
+            with path.open("rb") as f:
+                for x in r.chunks(f, path.suffix.lower(), path):
+                    out.append(x)
+                    n += len(x)
+                    if n > size:
+                        r.cut = True
+                        break
     except Exception:  # a damaged or locked file reads as "no text", and never stops the run
-        return ""
+        return "", [], False
+    out = "\n".join(out)[:size].encode("utf-8", "replace").decode()  # half characters from a damaged file can't be printed
+    return out, sorted(dict.fromkeys(r.missed), key=lambda x: x[0]), r.cut
 
 
-def partial(path, size=DEPTH):
-    """Whether text() stops before the end of this file."""
-    path = pathlib.Path(path)
-    return path.suffix.lower() not in {*OFFICE, ".pdf"} and path.stat().st_size > size
+def text(path, size=DEPTH):
+    return look(path, size)[0]
 
 
 def head(path):
     """The first readable lines of a file, or [] when it has no text we can get at."""
-    return [x for x in (tidy(x).strip(" #*-") for x in text(path, 4000).splitlines()) if x][:12]
+    return [x for x in (tidy(x).strip(" #*-") for x in look(path, 4000, True)[0].splitlines()) if x][:12]
 
 
 def header(path):
@@ -256,7 +587,7 @@ class Folder:
         self.notes, self.failed, self.foreign = [], [], []
         self.files, self.dirs, self.others, self.leftovers, self.audiences, self.splits = {}, [""], {}, [], {}, {}
         self.state = {"files": {}, "folders": {}, "indexes": {}, "gone": {}, "made": [], "listed": []}
-        self.fresh = True
+        self.fresh, self.stale = True, False  # stale: an older version of this tool read the files
         f = root / STATE
         if f.is_file():
             try:
@@ -271,6 +602,7 @@ class Folder:
                     raise ValueError
                 self.state.update(data)
                 self.fresh = False
+                self.stale = not isinstance(data.get("reader"), int) or data["reader"] < READER
             except Exception:
                 if writing:
                     f.replace(f.with_suffix(".broken"))
@@ -355,7 +687,7 @@ class Folder:
         """Why the text of a file must not be copied into an index, or None."""
         if self.closed(path, st):
             return "private"
-        text = "\n".join(lines)
+        text = "\n".join(lines).replace(" | ", ": ")  # two cells of a sheet can be a name and its secret
         if SECRET_NAME.search(os.path.basename(path)) or SECRET_HINT.search(text) or SECRET_TEXT.search(text):
             return "may hold a password or key"
 
@@ -444,8 +776,9 @@ class Folder:
                 if not stat.S_ISREG(st.st_mode):
                     continue
                 stamp = [st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+                again = self.stale and os.path.splitext(path)[1].lower() in AGAIN
                 # A file touched within seconds of our last look may have changed right after it.
-                if e and e.get("stamp") == stamp and st.st_mtime_ns < last - 2_000_000_000 and self.closed(full, st) == (e.get("private") == "private"):
+                if e and not again and e.get("stamp") == stamp and st.st_mtime_ns < last - 2_000_000_000 and self.closed(full, st) == (e.get("private") == "private"):
                     now[path] = e
                     continue
                 h = digest(full, st)
@@ -457,6 +790,8 @@ class Folder:
             except Exception:
                 unread.append(path)
                 now[path] = e or {"hash": f"~unread:{path}", "head": []}
+                if self.stale:
+                    now[path].pop("stamp", None)  # so that it is read again next time
                 continue
             if e and e["hash"] != h and "~onl" in {e["hash"][:4], h[:4]} and e.get("stamp", [])[:2] == stamp[:2]:
                 # The sync service moved the file online or back. Its content is the same.
@@ -466,8 +801,9 @@ class Folder:
                 now[path] = e
                 continue
             if e and e["hash"] == h:
+                again = again or "stamp" not in e
                 e["stamp"] = stamp
-                if secret != e.get("private"):  # its permissions changed
+                if again or secret != e.get("private"):  # we read it better now, or its permissions changed
                     e.update(head=lines, private=secret)
                     if secret and e.get("by") == "header":
                         e.update(title="", note="")
@@ -517,7 +853,7 @@ class Folder:
                 self.state["folders"].setdefault(b, self.state["folders"][a])
         if unread:
             self.notes.append("Could not be read: " + ", ".join(unread[:10]) + (f" and {len(unread) - 10} more" if len(unread) > 10 else ""))
-        self.state["files"] = now
+        self.state["files"], self.state["reader"] = now, READER
         self.state["ran"] = time.time_ns()
         today = os.environ.get("FOLDERS_TODAY") or dt.date.today().isoformat()
         due = [p for p, e in now.items() for d in re.findall(r"check after (\d{4}-\d\d-\d\d)", e.get("note", "")) if d < today]
@@ -844,7 +1180,7 @@ def cmd_init(a):
             print("  " + p)
     unread = [p for p, e in f.state["files"].items() if not e.get("head") and not e.get("title") and not e.get("private") and e["hash"] != "~empty"]
     if unread:
-        print("\nNo readable text (scans, photos). Look at them if you can:")
+        print("\nNo readable text (scans, photos, older Office files). Look at them if you can:")
         for p in unread[:40]:
             print("  " + p)
         if len(unread) > 40:
@@ -888,6 +1224,24 @@ def places(root, known):
     return find
 
 
+def no_text(path):
+    """What to do about a file without text we can read."""
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in OLD:
+        return "No readable text. Look at it as an image if it is a picture or a scan. pdftoppm turns a PDF page into one."
+    return "An older Office or Outlook file, which this can't read. " + (
+        f"If LibreOffice is installed, convert a copy outside this folder: soffice --headless --convert-to {OLD[ext]} --outdir TEMP FILE" if OLD[ext] else "Ask for it saved as .eml or PDF.")
+
+
+def few(names):
+    return ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+
+
+def within(path, missed):
+    """An email, and what was attached to it that we can't read."""
+    return f"{path} ({few([name for _, name in missed])})"
+
+
 def cmd_read(a):
     root = find_root()
     f = Folder(root)
@@ -899,13 +1253,15 @@ def cmd_read(a):
             print(f"No such file: {typed}")
             bad += 1
             continue
-        lines = [re.sub(r"[ \t\u00a0]+", " ", x).strip() for x in text(root / path).splitlines()]
-        body = "\n".join(x for x in lines if x)
-        print(f"=== {path}\n" + (body[:a.limit] or "No readable text. Look at it as an image if it is a picture or a scan. pdftoppm turns a PDF page into one."))
+        body, missed, part = look(root / path)
+        body = "\n".join(x for x in (re.sub(r"[ \t\u00a0]+", " ", x).strip() for x in body.splitlines()) if x)
+        print(f"=== {path}\n" + (body[:a.limit] or no_text(path)))
         if len(body) > a.limit:
             print(f"[cut: {len(body) - a.limit:,} of {len(body):,} characters left out; --limit shows more]")
-        if partial(root / path):
+        if part:
             print(f"[only the first {DEPTH // 1_000_000} MB of this file were read]")
+        if missed:
+            print("Not searchable inside: " + within(path, missed))
         if not body and path.lower().endswith(".pdf"):
             print("\n".join(no_pdf(f)))
     return bad > 0
@@ -937,19 +1293,25 @@ def cmd_describe(a):
     return good < len(rows) or bool(f.failed)
 
 
+def simple(s):
+    """Text without capitals and accents, for comparing. Marks that make another letter, as in Japanese, stay."""
+    s = s.lower()
+    return s if s.isascii() else unicodedata.normalize("NFC", re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFD", s)))
+
+
 def cmd_find(a):
     """Search index lines and the text inside files, and show each match once."""
     root = find_root()
     f = Folder(root)
     f.load()
     files, common = f.state["files"], f.common()
-    typed = [w for x in a.words for w in unicodedata.normalize("NFC", x).lower().split()]
+    typed = [w for x in a.words for w in simple(x).split()]
     # Match from the start of a word, where the script has words with a start: not in Chinese, and not before a "£".
     edge = [r"\b" if w[0].isdigit() or w[0].upper() != w[0] else "" for w in typed]
     words = [re.compile(b + re.escape(w[:-1] if len(w) > 3 and w.endswith("s") else w)) for b, w in zip(edge, typed)]
 
     def match(line):
-        line = unicodedata.normalize("NFC", line).lower()
+        line = simple(line)
         return {i for i, w in enumerate(words) if w.search(line)}
 
     subjects = [x for x in split_index(f.body("") or "")[0].splitlines() if x.startswith("* ") and match(x)]
@@ -965,19 +1327,22 @@ def cmd_find(a):
     ready = [p for p in one.values() if here(p)]
 
     def search(p):  # keeps what it found, not the text, so that large folders fit in memory
-        body = text(root / p)
-        return match(body), bool(body.strip()), partial(root / p)
+        body, missed, part = look(root / p)
+        return match(body), bool(body.strip()), part, missed
 
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         inside = dict(zip(ready, pool.map(search, ready)))
-    found, blind, known_blind, cut = {}, [], 0, []
+    found, blind, known_blind, cut, inner = {}, [], 0, [], []
     for p in one.values():
         e = files[p]
-        body, readable, part = inside.get(p, (set(), False, False))
+        body, readable, part, missed = inside.get(p, (set(), False, False, []))
         line = match(f"{p} {e.get('title', '')} {e.get('note', '')}")
         if line | body:
             found[p] = (line, line | body)
-        elif not readable and e["hash"] != "~empty":
+            continue
+        if missed:
+            inner.append((p, missed))
+        if not readable and e["hash"] != "~empty":
             if e.get("title") and p in inside:
                 known_blind += 1
             else:
@@ -995,14 +1360,17 @@ def cmd_find(a):
         print(" | ".join(x for x in (p, tidy(title), f"{e.get('note', '')} {old}".strip()) if x))
         missing = found[p][1] - match(f"{p} {title} {e.get('note', '')}")
         if missing:
-            parts = [tidy(x) for x in re.split(r"(?<=[.;])\s|\n\s*\n|\n(?=\S+:)", text(root / p))]
+            blocks = re.split(r"\n\s*\n", text(root / p))  # a row of a sheet stays whole
+            parts = [tidy(x) for b in blocks for x in ([b] if " | " in b and "\n" not in b.strip() else re.split(r"(?<=[.;])\s|\n(?=\S+:)", b))]
             print("    " + max(parts, key=lambda x: (sum(worth[i] for i in match(x) & missing), len(match(x)), len(x) > 25, -len(x)))[:160])
     if len(hits) > a.limit:
         print(f"and {len(hits) - a.limit} more; add a word to narrow it down")
     if not hits:
         print("Nothing found.")
     if blind:
-        print("Not searchable, look if it matters: " + ", ".join(blind[:12]) + (f" and {len(blind) - 12} more" if len(blind) > 12 else ""))
+        print("Not searchable, look if it matters: " + few(blind))
+    if inner:  # logos and signatures go last
+        print("Not searchable inside: " + few([within(p, missed) for p, missed in sorted(inner, key=lambda x: x[1][0][0])]))
     if known_blind and not hits:
         print(f"Also not searchable, but described in the indexes: {count(known_blind)}")
     if cut:
