@@ -155,7 +155,7 @@ class AgentsFile(Case):
         f = self.put("AGENTS.md", "# Mine\n\nKeep.\n")
         before = f.read_bytes()
         self.run_tool("init")
-        f.write_text(f.read_text("utf-8").replace("Off limits: nothing yet.", "Off limits: Payroll."), "utf-8")
+        f.write_bytes(f.read_bytes().replace(b"Off limits: nothing yet.", b"Off limits: Payroll."))
         self.run_tool("undo"), self.run_tool("undo", "--all")
         self.assertEqual(f.read_bytes(), before)
 
@@ -337,11 +337,13 @@ class Speed(Case):
     def test_moving_a_big_folder_stays_quick(self):
         for i in range(4000):
             self.put(f"a/{i % 40}/{i}.txt", str(i))
+        start = time.time()
         self.run_tool("init")
+        first = time.time() - start
         (self.root / "a").rename(self.root / "b")
         start = time.time()
         self.run_tool("update")
-        self.assertLess(time.time() - start, 6)
+        self.assertLess(time.time() - start, 4 * first + 2)  # compared, because computers differ
 
 
 if __name__ == "__main__":
