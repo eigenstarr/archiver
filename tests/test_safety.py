@@ -173,7 +173,7 @@ class StaleLines(Case):
         f = self.root / "index.md"
         f.write_text(self.index().replace("# Folders", "# Subjects\n\n* Acme: [contract](c.txt)\n\n# Folders"))
         (self.root / "c.txt").rename(self.root / "d/c.txt")
-        self.assertIn("still points to c.txt", self.run_tool("update"))
+        self.assertIn('still points to "c.txt"', self.run_tool("update"))
 
 
 class NothingIsLost(Case):
