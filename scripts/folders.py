@@ -14,6 +14,7 @@ index.md files, a section in AGENTS.md, and its own records in .archiver/.
   folders undo [--all]                     remove what this tool added
 """
 import argparse
+import calendar
 import concurrent.futures
 import codecs
 import contextlib
@@ -146,8 +147,8 @@ OLD = {".doc": "docx", ".xls": "xlsx", ".ppt": "pptx", ".msg": ""}  # what we ca
 # For attachments without a name.
 KINDS = {"wordprocessingml": ".docx", "spreadsheetml": ".xlsx", "presentationml": ".pptx", "opendocument.text": ".odt", "opendocument.spreadsheet": ".ods", "opendocument.presentation": ".odp", "pdf": ".pdf", "html": ".html", "rtf": ".rtf"}
 # Excel's own number formats, by number, in the few shapes that shape() tells apart.
-FORMATS = {**dict.fromkeys([1, 3, 37, 38, 41, 42], "0"), **dict.fromkeys([2, 4, 39, 40, 43, 44], "0.00"), 9: "0%", 10: "0.00%", 22: "d h", 46: "[h]",
-           **dict.fromkeys([14, 15, 16, 17, *range(27, 37), *range(50, 59)], "d"), **dict.fromkeys([18, 19, 20, 21, 45, 47], "h")}
+FORMATS = {str(k): v for k, v in {**dict.fromkeys([1, 3, 37, 38, 41, 42], "0"), **dict.fromkeys([2, 4, 39, 40, 43, 44], "0.00"), 9: "0%", 10: "0.00%", 22: "d h", 46: "[h]",
+           **dict.fromkeys([14, 15, 16, 17, *range(27, 37), *range(50, 59)], "d"), **dict.fromkeys([18, 19, 20, 21, 45, 47], "h")}.items()}
 BINARY = (b"PK\3\4", b"\xd0\xcf\x11\xe0", b"\xff\xd8\xff", b"\x89PNG", b"\x1f\x8b")  # how files that are not text begin
 MAIL = {"subject", "from", "to", "cc", "bcc", "date", "reply-to", "return-path", "received", "message-id", "mime-version", "content-type", "content-transfer-encoding", "x-unsent"}
 PACKINGS = {"", "7bit", "8bit", "binary", "base64", "quoted-printable", "x-uuencode", "uuencode", "uue", "x-uue"}
@@ -249,6 +250,7 @@ def flat(xml, notes=True):
     def note(m):
         return f"(comment: {' '.join(re.sub(r'<[^<>]+>', ' ', re.sub(r'<(dc:|meta:)[^<>]*>[^<]*', '', m[1])).split())}) " if notes else ""
     xml = re.sub(r"<office:annotation(?=[\s>])[^<>]*(?<!/)>(.*?)(?:</office:annotation>|\Z)", note, xml, flags=re.S)
+    xml = re.sub(r"<presentation:notes\b[^<>]*>(.*?)(?:</presentation:notes>|\Z)", lambda m: "Notes: " + m[1] if re.sub(r"<[^<>]*>|\s", "", m[1]) else "", xml, flags=re.S)
     xml = re.sub(r"<text:(tracked-changes|page-number)\b[^<>]*(?<!/)>.*?(?:</text:\1>|\Z)", "", xml, flags=re.S)  # deleted text
     def table(m):
         same = re.search(r'columns-repeated="(\d{1,5})"', m[3])
@@ -263,6 +265,7 @@ def flat(xml, notes=True):
 
 
 RICH = re.compile(r"\\([a-z]{1,32})(-?\d{1,10})? ?|((?:\\'[0-9a-f]{2})+)|(\\[^a-z]|[{}])|([^\\{}\r\n]+)", re.I | re.S)
+FONTS = {"128": "cp932", "129": "cp949", "134": "cp936", "136": "cp950", "161": "cp1253", "162": "cp1254", "163": "cp1258", "177": "cp1255", "178": "cp1256", "186": "cp1257", "204": "cp1251", "222": "cp874", "238": "cp1250"}  # alphabets
 RICH_SIGNS = {"tab": "\t", "cell": " | ", "nestcell": " | ", "\\~": " ", "\\_": "-", "\\{": "{", "\\}": "}", "\\\\": "\\", "endash": "–", "emdash": "—", "bullet": "•", "lquote": "‘", "rquote": "’", "ldblquote": "“", "rdblquote": "”"}
 
 
@@ -342,23 +345,49 @@ def string(xml):
     return " ".join((re.sub(r"_x(00[0-9A-Fa-f]{2})_", lambda m: chr(int(m[1], 16)), s) if "_x" in s else s).split())[:CELL_SIZE]
 
 
+# The pieces of an Excel number format: "words", \ and a letter, white space, [$€-407], [other settings], anything else.
+PIECES = re.compile(r'"([^"]*)"|\\(.)|_.|(\*.)|\[\$([^\[\]-]*)[^\[\]]*\]|(\[[^\[\]]*\])|(.)', re.S)
+
+
 @functools.lru_cache(10_000)
 def shapes(code):
-    """What the parts of an Excel number format show, for example one for sums and one for debts:
-    [(the condition for it, (date, time, hours that go on past 24, percent, digits before the point, digits after it, pattern))]"""
-    out = []
-    code = code[:255]
-    for whole, bare in zip(re.sub(r'"([^"]*)"|\\(.)|[_*].', r"\1\2", code).split(";"), re.sub(r'"[^"]*"|\\.|[_*].', "", code).lower().split(";")):
-        when = re.search(r"\[([<>]=?|=|<>)(-?\d+(?:\.\d+)?)\]", bare)
-        long = bool(re.search(r"\[(?:h+|m+|s+)\]", bare))
-        bare = re.sub(r"\[[^\[\]]*\]", "", bare)
-        sums = "general" in bare or bool(re.search("[0#?]", re.sub(r"s\.0+", "s", bare)))  # then other letters are a currency or a unit
-        clock = not sums and (long or bool(re.search("[hs]", bare)))
-        day = not sums and bool(re.search("[yd]", bare) or "m" in bare and not clock)
-        m = re.fullmatch(r"[^0#?]*+((?:,*[0#?])+)(?:\.([0#?]+))?[^0#?.,e/]*", bare)
-        pattern = re.sub(r"\[[^\[\]]*\]", "", whole)
-        pattern = pattern if re.fullmatch(r"[ ()+-]*[0#]+(?:[ ()/-]+[0#]+)+", pattern) else ""  # such as 000-00-0000
-        out.append(((when[1], float(when[2])) if when else None, (day, clock, long, "%" in bare, m[1].count("0") if m else 0, len(m[2] or "") if m else None, pattern)))
+    """What the parts of an Excel number format show, for example one for sums and one for debts: [(the condition for it,
+    (date, time, hours that go on past 24, percent, digits before the point, digits after it, pattern, words before the figure, words after it))]"""
+    out, bare, whole, before, after = [], "", "", "", None
+
+    def close():
+        low = bare.lower()
+        when = re.search(r"\[([<>]=?|=|<>)(-?\d+(?:\.\d+)?)\]", low)
+        long = bool(re.search(r"\[(?:h+|m+|s+)\]", low))
+        low = re.sub(r"\[[^\[\]]*\]", "", low)
+        sums = "general" in low or bool(re.search("[0#?]", re.sub(r"s\.0+", "s", low)))  # then other letters are a currency or a unit
+        clock = not sums and (long or bool(re.search("[hs]", low)))
+        day = not sums and bool(re.search("[yd]", low) or "m" in low and not clock)
+        m = re.fullmatch(r"[^0#?]*+((?:,*[0#?])+)(?:\.([0#?]+))?[^0#?.,e/]*", low)
+        pattern = whole if re.fullmatch(r"[ ()+-]*[0#]+(?:[ ()/-]+[0#]+)+", whole) else ""  # such as 000-00-0000
+        first, last = before, after or ""
+        if "general" in low and after is None:
+            first, _, last = re.sub("(?i)general", "\0", before, count=1).partition("\0")
+        if day or clock:
+            first = last = ""
+        elif re.search(r"[0#?],+(?:[^0#?,]|$)", low):  # shows millions as 1.3M, and we show all of it
+            last = ""
+        out.append(((when[1], float(when[2])) if when else None, (day, clock, long, "%" in low, m[1].count("0") if m else 0, len(m[2] or "") if m else None, pattern, first.lstrip(), last.rstrip())))
+
+    for m in PIECES.finditer(code[:255]):
+        words, letter, fill, money, setting_, c = m.groups()
+        if c == ";":
+            close()
+            bare, whole, before, after = "", "", "", None
+            continue
+        bare += setting_ or c or ""
+        whole += words or letter or c or ""
+        if c and c in "0#?":
+            after = ""  # what stands between digits is no unit
+        else:
+            x = (" " if (before if after is None else after)[-1:].isalnum() else "") if fill else "" if words == "-" or (letter or c or " ") in "()+-@,." else words or letter or money or c or ""
+            before, after = (before + x, None) if after is None else (before, after + x)
+    close()
     return out
 
 
@@ -370,7 +399,10 @@ def figure(value, code, epoch):
         parts = shapes(code)
         fits = {"<": x.__lt__, "<=": x.__le__, ">": x.__gt__, ">=": x.__ge__, "=": x.__eq__, "<>": x.__ne__}
         look = next((look for when, look in parts if when and fits[when[0]](when[1])), None) or next((look for when, look in parts if not when), parts[0][1])
-        day, clock, long, percent, before, after, pattern = look
+        i = 1 if x < 0 else 2 if x == 0 else 0  # a part for debts and one for nothing
+        if i < len(parts) and not any(when for when, _ in parts) and parts[i][1] != shapes("")[0][1]:
+            look = parts[i][1]
+        day, clock, long, percent, before, after, pattern, first, last = look
         if (day or clock) and x >= 0 and (x >= 1 or not day):
             days, seconds = divmod(round(x * 86400), 86400)
             if long:
@@ -388,13 +420,15 @@ def figure(value, code, epoch):
                 if digits and not re.search("[0#]", pattern[:i]):  # more digits than places
                     out += [digits.pop() for _ in list(digits)]
             return "".join(reversed(out)).strip()
+        if after is None and re.fullmatch(r"[^\W\d][^0-9]*", first) and not last:
+            return first
         d = decimal.Decimal(f"{x:.15g}") * (100 if percent else 1)
         if after is not None:
             d = d.quantize(decimal.Decimal(1).scaleb(-after), decimal.ROUND_HALF_UP)
         s = f"{abs(d):f}"
         s = s.rstrip("0").rstrip(".") if "." in s else s
         whole, point, rest = s.partition(".")
-        return ("-" if d < 0 else "") + whole.zfill(before) + point + rest + ("%" if percent else "")
+        return ("-" if d < 0 else "") + first + whole.zfill(before) + point + rest + last
     except (ValueError, ArithmeticError):
         return value
 
@@ -466,6 +500,11 @@ def richer(page, body):
     return len(more) > max(5, len(page) // 5) or any(c.isdigit() for w in more for c in w)
 
 
+def as_sent(m):
+    """The messages in a message, as text. str() would fold their long lines, which can take for ever."""
+    return "\n".join("".join(f"{k}: {v}\n" for k, v in x.raw_items()) + "\n" + (x.get_payload() if isinstance(x.get_payload(), str) else "") for x in m.get_payload())
+
+
 def heading(raw):
     """One line from the top of an email, as its reader sees it."""
     raw = " ".join(decode(raw.encode("utf-8", "surrogateescape")).split())
@@ -531,8 +570,12 @@ class Reader:
                         self.say.append(LOCKED)
                     raise ValueError
                 if "opendocument.chart" in more or any("/charts/chart" in n for n in z.namelist()):
-                    self.say.append("[has charts, which can't be read]")
+                    self.say.append("[has charts, and their figures can't be read]")
                 yield from self.sheets(z) if ext in EXCEL else self.tables(z) if ext == ".ods" else self.pages(z, ext)
+                for _, xml in self.parts(z, r"\w+/charts/chart\d+\.xml") if not self.brief else ():
+                    title = "".join(re.findall(r"<a:t>([^<]*)", "".join(re.findall(r"<c:title>.*?(?:</c:title>|\Z)", xml, re.S))))
+                    names = re.findall(r"<c:v>([^<]*)", "".join(re.findall(r"<c:strCache>.*?(?:</c:strCache>|\Z)", xml, re.S)))
+                    yield "Chart: " + html.unescape("; ".join(dict.fromkeys(x for x in (title, *names) if x.strip()))) + "\n"
         else:
             wide = start.startswith((b"\xff\xfe", b"\xfe\xff"))
             letters, late, odd = ext in {".eml", ".mbox"}, ext in {".eml", ".mbox", ".rtf", ".html", ".htm"}, start.rstrip(b"\0").count(b"\0") > len(start) // 100 and not wide
@@ -588,15 +631,21 @@ class Reader:
         """The lines of an RTF file. Fonts, colours, styles, pictures and notes for programs stand in groups of their own."""
         m = re.search(r"\\ansicpg(\d{3,5})\b", rtf[:5000])
         page = alphabet("cp" + m[1]) if m else "cp1252"
-        line, groups, hidden, spare, skip, table = [], [], False, 1, 0, False  # skip: letters for old programs, after a letter as a number
+        line, groups, hidden, spare, skip, table, font, fonts = [], [], False, 1, 0, False, None, {}  # skip: letters for old programs, after a letter as a number
         for i, m in enumerate(RICH.finditer(rtf)):
             word, n, codes, sign, plain = m.groups()
             if not i % 1000:
                 self.tick()
+            if sign in {"{", "}"}:
+                skip = 0
             if sign == "{":
-                groups.append((hidden, spare))
+                groups.append((hidden, spare, font))
             elif sign == "}":
-                hidden, spare = groups.pop() if groups else (False, 1)
+                hidden, spare, font = groups.pop() if groups else (False, 1, None)
+            elif word in {"f", "deff"}:
+                font = n
+            elif word == "fcharset":
+                fonts[font] = FONTS.get(n, page)
             elif sign == "\\*" or word in {"fonttbl", "colortbl", "stylesheet", "info", "pict"} or word == "deleted" and n != "0":
                 hidden = True
             elif hidden:
@@ -616,7 +665,7 @@ class Reader:
             elif codes or plain:
                 x = bytes.fromhex(codes.replace("\\'", "")) if codes else plain
                 x, skip = x[skip:], max(skip - len(x), 0)
-                line.append(x.decode(page, "replace") if codes else x)
+                line.append(x.decode(fonts.get(font, page), "replace") if codes else x)
             else:
                 line.append(RICH_SIGNS.get(word or sign, ""))
         yield joined_up(line)
@@ -731,7 +780,7 @@ class Reader:
         styles = part(named.get("styles", "xl/styles.xml"), 0.2)
         codes = {a.get("numFmtId"): a.get("formatCode", "") for a in map(attributes, re.findall(r"""<numFmt\s((?:[^<>"']|"[^"]*"|'[^']*')*+)>""", section("numFmts", styles)))}
         used = [attributes(x).get("numFmtId", "0") for x in re.findall(r"<xf\b([^<>]*)>", section("cellXfs", styles))]
-        looks = [codes.get(n) or FORMATS.get(int(n), "general") for n in used] or ["general"]
+        looks = [codes.get(n) or FORMATS.get(n, "general") for n in used] or ["general"]
         shared = re.findall(r"<si\b[^<>]*?(?:/>|>(.*?)(?:</si>|\Z))", part(named.get("sharedStrings", "xl/sharedStrings.xml"), 0.8), re.S)
         epoch, known, formulas = bool(re.search(r"""date1904=["'](?:1|true)""", top)), {}, False
 
@@ -838,10 +887,10 @@ class Reader:
             if data is None and packing in {"base64", "quoted-printable"}:  # against the rules for a message, but some programs do it
                 outer = email.message.Message()
                 outer["Content-Transfer-Encoding"] = packing
-                outer.set_payload("\n".join(map(str, m.get_payload())))
+                outer.set_payload(as_sent(m))
                 data = outer.get_payload(decode=True)
             elif data is None and kind != "message/rfc822":
-                data = "\n".join(map(str, m.get_payload())).encode("utf-8", "replace")
+                data = as_sent(m).encode("utf-8", "replace")
             ext = pathlib.PurePath(name).suffix.lower()
             if ext not in {*PACKED, *PLAIN}:
                 ext = next((e for k, e in KINDS.items() if k in kind), ext)
@@ -2013,13 +2062,29 @@ def amounts(s):
     return CENTS.sub(lambda m: f"{m[1]}.{m[2].rstrip('0')}".rstrip("."), GROUPS.sub(joined, s))
 
 
-def pattern(w):
+def pattern(w, date=None):
     """What a typed word can look like in a text, and for a number what it looks like in amounts()."""
     # Match from the start of a word, where the script has words with a start: not in Chinese, and not before a "£".
     edge = r"\b" if w[0].isdigit() or w[0].upper() != w[0] else ""
-    n = amounts("".join(c for c in w if unicodedata.category(c) != "Sc"))
-    end = r"(?!\.?\d)" if CENTS.search(GROUPS.sub(joined, w)) else r"(?!\d)"  # 1250 also finds 1250.50, but 1250.00 does not
-    return re.compile(edge + re.escape(w[:-1] if len(w) > 3 and w.endswith("s") else w)), re.compile(rf"\b{re.escape(n)}{end}") if re.fullmatch(r"\d+(\.\d+)?", n) else None
+    n = amounts("".join(c for c in w if unicodedata.category(c) != "Sc").lstrip("(-−").rstrip(")"))
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)(%?)", n)
+    w = w.lstrip("(-−").rstrip(")") if m else w
+    end = r"\s?%" if m and m[2] else r"(?!\.?\d)" if CENTS.search(GROUPS.sub(joined, w)) else r"(?!\d)"  # 1250 also finds 1250.50, but 1250.00 does not
+    return re.compile(edge + re.escape(w[:-1] if len(w) > 3 and w.endswith("s") else w) + (f"|{date}" if date else "")), re.compile(rf"\b{re.escape(m[1])}{end}") if m else None
+
+
+def dates(typed):
+    """How the dates in some typed words look in an Excel file as we print it: {place of the word: pattern}"""
+    out, months = {}, {x.lower(): i for names in (calendar.month_name, calendar.month_abbr) for i, x in enumerate(names) if x}
+    for i, w in enumerate(typed):
+        near = {k: re.fullmatch(r"(\d{4})|(\d\d?)(?:st|nd|rd|th)?,?", typed[k]) for k in (i - 1, i + 1, i + 2) if 0 <= k < len(typed)}
+        if w in months and any(near.values()):
+            out[i] = rf"\b\d{{4}}-{months[w]:02}\b"
+            out.update({k: rf"\b\d{{4}}-{months[w]:02}-{int(m[2]):02}\b" for k, m in near.items() if m and m[2] and k < i + 2})
+        m = re.fullmatch(r"(\d\d?)[/.](\d\d?)[/.](\d{4})", w)
+        if m:  # the day or the month can come first
+            out[i] = rf"\b{m[3]}-(?:{int(m[1]):02}-{int(m[2]):02}|{int(m[2]):02}-{int(m[1]):02})\b"
+    return out
 
 
 def passage(x, hit, size=160):
@@ -2038,7 +2103,9 @@ def cmd_find(a):
     f.load()
     files, common = f.state["files"], f.common()
     # "1 250" in quotes is one number.
-    words = [pattern(w) for x in a.words for w in GROUPS.sub(lambda m: m[0] if m[2] in ".,'’" else joined(m), simple(x)).split()]
+    typed = [w for x in a.words for w in GROUPS.sub(lambda m: m[0] if m[2] in ".,'’" else joined(m), simple(x)).split()]
+    written_as = dates(typed)
+    words = [pattern(w, written_as.get(i)) for i, w in enumerate(typed)]
 
     def match(line):
         line = simple(line)
