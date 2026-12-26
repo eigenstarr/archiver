@@ -196,8 +196,8 @@ def side(row, title, idle):
     sheets = []
     for s in row.get("steps") or []:
         verb, what, used = label(s)
-        # run.py keeps 300 characters of a command, so a longer one may have named more files
-        rest = "and more" if verb.endswith("opened") and len(s.partition(": ")[2]) >= 300 else f"and {len(what) - 1} more" if len(what) > 1 else ""
+        # Older results hold the first 300 characters of a command, and a longer one may have named more files
+        rest = "and more" if verb.endswith("opened") and len(s.partition(": ")[2]) == 300 else f"and {len(what) - 1} more" if len(what) > 1 else ""
         sheets.append(dict(verb=verb, what=what[0], rest=rest, map=used))
     # Older results kept how many steps there were, but not what they did. Then the sheets are only numbered.
     sheets = sheets or [dict(verb=f"step {n + 1}", what="", rest="", map=False) for n in range(sum(row["tools"].values()))]

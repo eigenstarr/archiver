@@ -103,6 +103,23 @@ class Kept(Case):
         kept = (to / "company-larger.jsonl").read_text("utf-8")
         self.assertEqual(len(kept.splitlines()), 4)
         self.assertNotIn("brand-7", kept)
+        # Rows that know their own idle session need no --idle, and a try that failed before is told
+        raw.write_text(json.dumps(rows[0] | dict(id="c", idle=77, failed=["overloaded"])) + "\n", "utf-8")
+        self.run_report("add", self.root / "other", raw, "--folder", "company", "--model", "larger")
+        said = self.run_report(self.root / "other")
+        self.assertIn("Tries that ended in an error: Company folder, larger model, Messy folder: 1.", said)
+        self.assertIn("| Messy folder | 1/1 | 1,023 |", said)
+        raw.write_text(json.dumps(rows[0]) + "\n", "utf-8")
+        with self.assertRaises(SystemExit):
+            self.run_report("add", self.root / "third", raw, "--folder", "company", "--model", "larger")
+        # A person decides otherwise. It goes for every version that gave the same answer, and is said
+        self.assertNotIn("messy", self.run_report(to, "--judge"))
+        (to / "overruled.json").write_text(json.dumps([dict(folder="company", id="a", answer="42", right=False, why="an old figure")]), "utf-8")
+        raw.write_text("".join(json.dumps(r) + "\n" for r in rows), "utf-8")
+        self.run_report(*add)
+        said = self.run_report(to)
+        self.assertEqual(said.count("1 of 2 right, where the script had counted 2."), 2)
+        self.assertIn('a: "42" Now wrong: an old figure', said)
         template = self.root / "template.md"
         template.write_text("{{company.larger.refreshed.change}} {{company.payback}}\n{{company.larger.table}}\n{{build}} {{later}}", "utf-8")
         said = self.run_report(to, "--fill", template, page)

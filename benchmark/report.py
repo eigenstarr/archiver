@@ -3,11 +3,19 @@
 
   python3 report.py results/second-folder
 
-prints every table for the runs in that folder. Runs get there with "add", which notes what run.py doesn't write
-into its rows: which folder, which model, and the tokens of a session that does nothing (run.py prints that).
+prints every table for the runs in that folder. Runs get there with "add", which notes which folder and
+which model they are about. Rows made before run.py wrote down the tokens of an idle session also need --idle.
 
-  python3 report.py add results/second-folder --folder household --model larger --idle TOKENS run.jsonl more.jsonl
-  python3 report.py add results/second-folder --folder household --model larger --idle TOKENS --build versions/build.json
+  python3 report.py add results/second-folder --folder household --model larger run.jsonl more.jsonl
+  python3 report.py add results/second-folder --folder household --model larger --build versions/build.json
+
+run.py's scoring only looks for the right figure in the answer line, so "14 September, though 5 October was proposed"
+passes when 5 October is right. "--judge" prints every answer with the verdict it got, but not which version gave it. Put
+what a person decides differently into overruled.json in the results folder and run "add" again:
+
+  [{"folder": "household", "id": "k5", "answer": "the whole answer line", "right": false, "why": "in a few words"}]
+
+It goes for that answer whichever version gave it, and the page lists it.
 
 "--fill TEMPLATE PAGE" also writes PAGE, with every {{name}} in TEMPLATE replaced. "--names" lists the names.
 
@@ -53,21 +61,34 @@ def load(folder):
 
 def add(a):
     a.to.mkdir(parents=True, exist_ok=True)
-    note = dict(folder=a.folder, model=a.model, idle=a.idle)
+    note = dict(folder=a.folder, model=a.model)
+    if a.runs:
+        add_runs(a, note)
     if a.build:
+        idle = a.idle or next((r["idle"] for r in lines(a.to / f"{a.folder}-{a.model}.jsonl") if "idle" in r), None)
+        note |= dict(idle=idle) if idle else sys.exit("Say what an idle session uses, with --idle")
         log = json.loads(a.build.read_text("utf-8"))
         kept = {k: {x: v[x] for x in ("context", "output", "cost", "seconds", "damaged")} for k, v in log.items()}
         (a.to / f"{a.folder}-build.json").write_text(json.dumps(note | kept, indent=1, ensure_ascii=False) + "\n", "utf-8", newline="\n")
-    if a.runs:
-        out = a.to / f"{a.folder}-{a.model}.jsonl"
-        rows = {(r["version"], r["id"], r["rep"]): r for r in (lines(out) if out.exists() else [])}
-        for r in (r for f in a.runs for r in lines(f)):
-            k = r["version"], r["id"], r["rep"]
-            if "error" in r and "error" not in rows.get(k, r):
-                continue  # a failed try never replaces a run that worked
-            rows[k] = {x: v for x, v in r.items() if x != "text"} | note
-        out.write_text("".join(json.dumps(rows[k], ensure_ascii=False) + "\n" for k in sorted(rows, key=str)), "utf-8", newline="\n")
-        print(f"{out}: {len(rows)} runs, {sum('error' in r for r in rows.values())} of them failed")
+
+
+def add_runs(a, note):
+    verdicts = a.to / "overruled.json"
+    verdicts = {(v["folder"], v["id"], v["answer"]): v for v in (json.loads(verdicts.read_text("utf-8")) if verdicts.exists() else [])}
+    out = a.to / f"{a.folder}-{a.model}.jsonl"
+    rows = {(r["version"], r["id"], r["rep"]): r for r in (lines(out) if out.exists() else [])}
+    for r in (r for f in a.runs for r in lines(f)):
+        k = r["version"], r["id"], r["rep"]
+        if "error" in r and "error" not in rows.get(k, r):
+            continue  # a failed try never replaces a run that worked
+        rows[k] = r | note | (dict(idle=a.idle) if a.idle else {})
+        if "idle" not in rows[k] and "error" not in r:
+            sys.exit("These rows don't say what an idle session uses. run.py printed it: --idle TOKENS")
+        v = verdicts.get((a.folder, r["id"], r.get("answer")))
+        if v and v["right"] != r["right"]:
+            rows[k] |= dict(right=v["right"], overruled=v["why"])
+    out.write_text("".join(json.dumps(rows[k], ensure_ascii=False) + "\n" for k in sorted(rows, key=str)), "utf-8", newline="\n")
+    print(f"{out}: {len(rows)} runs, {sum('error' in r for r in rows.values())} of them failed")
 
 
 # Counting
@@ -212,6 +233,32 @@ def wrong_list(rows, folder, model):
     return "\n".join(f"- {q}, {VERSIONS.get(v, v)}: \"{answer}\"" + (f", {n} times" if n > 1 else "") for (q, v, answer), n in sorted(got.items(), key=lambda x: (len(x[0][0]), x[0])))
 
 
+def overruled_list(rows):
+    """Verdicts that a person changed, with both counts."""
+    out = []
+    for f in present(rows, "folder", FOLDERS):
+        for m in present(rows, "model", MODELS):
+            for v in present(rows, "version", VERSIONS):
+                runs = pick(rows, f, m, v)
+                changed = [r for r in runs if "overruled" in r]
+                if changed:
+                    right = sum(r["right"] for r in runs)
+                    script = right + sum(-1 if r["right"] else 1 for r in changed)
+                    out.append(f"- {FOLDERS.get(f, f)}, {MODELS.get(m, m).lower()}, {VERSIONS.get(v, v)}: {right} of {len(runs)} right, where the script had counted {script}.")
+                    out += [f"  - {r['id']}: \"{r['answer']}\" Now {'right' if r['right'] else 'wrong'}: {r['overruled']}" for r in changed]
+    return "\n".join(out)
+
+
+def judge(rows):
+    """Every different answer and its verdict, without saying which version it is from."""
+    for f in present(rows, "folder", FOLDERS):
+        text = asked(f)
+        for q in sorted({str(r["id"]) for r in rows if r["folder"] == f}, key=lambda q: (len(q), q)):
+            print(f"\n{f} {q}: {text.get(q, '')}")
+            for right, answer in sorted({(r["right"], r["answer"]) for r in rows if (r["folder"], str(r["id"])) == (f, q) and "error" not in r}, key=str):
+                print(f"  {'right' if right else 'WRONG'}  {answer!r}")
+
+
 def build_table(builds):
     body = [[FOLDERS.get(b["folder"], b["folder"]), what, f"{tokens(b[k] | b):,}", f"${b[k]['cost']:.2f}", f"{b[k]['seconds'] / 60:.1f} minutes", len(b[k]["damaged"]) or "none"]
             for b in builds for k, what in (("map", "Map it with an agent"), ("refresh", "Refresh it after the changes")) if k in b]
@@ -243,6 +290,18 @@ def gaps(rows):
     return out
 
 
+def tries(rows):
+    """Tries that ended in an error and were made again, so that no version hides them."""
+    out = []
+    for f in present(rows, "folder", FOLDERS):
+        for m in present(rows, "model", MODELS):
+            for v in present(rows, "version", VERSIONS):
+                n = sum(len(r.get("failed", [])) or "error" in r for r in rows if (r["folder"], r["model"], r["version"]) == (f, m, v))
+                if n:
+                    out.append(f"{FOLDERS.get(f, f)}, {MODELS.get(m, m).lower()}, {VERSIONS.get(v, v)}: {n}")
+    return "Tries that ended in an error: " + "; ".join(out) + "." if out else "No session ended in an error."
+
+
 def everything(rows, builds):
     """name -> text, for the {{names}} in a page."""
     out = {}
@@ -258,6 +317,7 @@ def everything(rows, builds):
                 out |= {f"{f}.{m}.{v}.{k}": x for k, x in numbers(rows, f, m, v).items()}
     for f, m in {(r["folder"], r["model"]) for r in rows}:
         out[f"{f}.{m}.idle"] = " or ".join(f"{n:,}" for n in sorted({r["idle"] for r in rows if (r["folder"], r["model"]) == (f, m)}))
+    out |= {"overruled": overruled_list(rows) or "No verdict was changed.", "tries": tries(rows), "commit": ", ".join(sorted({r["commit"] for r in rows if r.get("commit")}))}
     if builds:
         out["build"] = build_table(builds)
     for b in builds:
@@ -284,6 +344,9 @@ def show(rows, builds):
     for m in present(rows, "model", MODELS):
         if range_table(rows, m):
             print(f"\n## How sure, {MODELS.get(m, m).lower()}\n\n{range_table(rows, m)}")
+    print(f"\n{tries(rows)}")
+    if overruled_list(rows):
+        print(f"\n## Verdicts changed by hand\n\n{overruled_list(rows)}")
     if builds:
         print(f"\n## What a map costs\n\n{build_table(builds)}\n")
         for b in builds:
@@ -296,11 +359,13 @@ def main(argv=None):
     if argv[:1] == ["add"]:
         ap.add_argument("to", type=pathlib.Path), ap.add_argument("runs", type=pathlib.Path, nargs="*", help="files written by run.py or rival_xerj.py")
         ap.add_argument("--folder", required=True), ap.add_argument("--model", required=True, help="larger or smaller; this replaces the model's name in the rows")
-        ap.add_argument("--idle", required=True, type=int, help="tokens of a session that does nothing, as run.py prints it"), ap.add_argument("--build", type=pathlib.Path, help="build.json, written by prepare.py")
+        ap.add_argument("--idle", type=int, help="tokens of a session that does nothing, if the rows don't say"), ap.add_argument("--build", type=pathlib.Path, help="build.json, written by prepare.py")
         return add(ap.parse_intermixed_args(argv[1:]))
-    ap.add_argument("results", type=pathlib.Path), ap.add_argument("--fill", nargs=2, type=pathlib.Path, metavar=("TEMPLATE", "PAGE")), ap.add_argument("--names", action="store_true")
+    ap.add_argument("results", type=pathlib.Path), ap.add_argument("--fill", nargs=2, type=pathlib.Path, metavar=("TEMPLATE", "PAGE")), ap.add_argument("--names", action="store_true"), ap.add_argument("--judge", action="store_true")
     a = ap.parse_args(argv)
     rows, builds = load(a.results)
+    if a.judge:
+        return judge(rows)
     if a.names or a.fill:
         names = everything(rows, builds)
     if a.names:
