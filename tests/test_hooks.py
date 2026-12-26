@@ -262,6 +262,11 @@ class Settings(Case):
         self.assertEqual([h["matcher"] for h in self.hooks["SessionStart"]], ["startup|resume|clear|compact|fork"])
         self.assertNotIn("matcher", self.hooks["SubagentStart"][0])
 
+    @unittest.skipUnless(NT and os.environ.get("CI"), "GitHub's Windows computers have everything, other computers may not")
+    def test_no_shell_is_left_out_unnoticed(self):
+        self.assertEqual([*shells()], ["Git Bash", "Windows PowerShell", "PowerShell"])
+        self.assertTrue(shutil.which("node"))
+
     def test_one_note_whichever_name_python_has(self):
         self.put("docs/a.txt"), self.run_tool("init", "docs"), self.put("docs/日本.txt")
         home = self.root / "a plugin"
