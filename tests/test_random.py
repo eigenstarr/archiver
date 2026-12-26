@@ -261,7 +261,7 @@ class RandomForms(Case):
     """Papers in which labels, numbers and other words stand in any order. Private numbers have only the digits 5 to 9 and nothing else has them, so a single one that gets through is seen."""
     TAX = ["SSN", "SSN:", "SS#", "SS No.", "S.S.N.", "Social security number", "Employee's social security number", "Tax ID", "tax_id:", "Taxpayer identification number (TIN)", "PAYER'S TIN", "Recipient's identification number", "EIN:", "Employer I.D. number",
            "Partner's identifying number", "SSN of customer:", "Form W-2", "Form 1040-SR", "Schedule K-1"]
-    ACCOUNT = ["Account", "account:", "Account #", "Account number", "Your account number is", "Acct", "Acct:", "Acct #", "Acct. no.", "Checking account", "bank_account", "Routing number", "ABA no.", "RTN"]
+    ACCOUNT = ["Account", "account:", "Account #", "Account number", "Your account number is", "Acct", "Acct:", "Acct #", "Acct. no.", "Checking account", "bank_account", "Routing number", "ABA no.", "RTN", "A/C No."]
     ORDER = ["Invoice number", "Order no.", "Customer:", "Customer ID", "Claim number", "Policy #", "Reference", "Case no.", "Tracking -"]
     WORDS = ["Jo Birch", "Customer: Jo Birch,", "Name", "Phone", "Amount due", "……", "Checking", "Savings", "for direct deposit:", "(spouse:", "Thank you", "is", "wire", "Invoice 44", "Case no. 4412", "HO-44-B"]
     ORDINARY = ["4412", "44", "1", "2024", "12 2024", "200", "$1,200.00", "41,000.00", "1200000.00", "USD 120.00", "212-333-0144", "(212) 333-0144", "+1 212 333 0144", "2024-12-31", "12/31/2024", "20241231", "2023-2024", "10012-1234"]
@@ -273,7 +273,7 @@ class RandomForms(Case):
         digits = lambda form: re.sub("#", lambda m: r.choice("56789"), form)
         for _ in range(12_000):
             tax, bank = r.choice([(1, 0), (0, 1), (1, 1)])
-            labels = [x for has, kind in ((tax, self.TAX), (bank, self.ACCOUNT)) if has for x in r.sample(kind, r.randint(1, 3))] + ["First Bank"] * bank
+            labels = [x for has, kind in ((tax, self.TAX), (bank, self.ACCOUNT)) if has for x in r.sample(kind, r.randint(1, 3))] + ["First Bank"] * (bank and not (tax and r.random() < 0.5))
             numbers = [digits(r.choice(self.FORMS * tax + (self.ACCOUNTS + ["#########"]) * bank)) for _ in range(r.randint(1, 4))]
             others, values = r.sample(self.ORDER + self.WORDS, r.randint(0, 6)), r.sample(self.ORDINARY, r.randint(0, 4))
             parts = [labels + others, numbers + values]
@@ -297,8 +297,8 @@ class RandomForms(Case):
             gap = r.choice([" ", "  ", ", ", ",", " | ", " / ", "; "])
             for line in lines:
                 for i in range(len(line) - 1, 0, -1):
-                    if line[i - 1] in self.ORDER and re.search("[5-9]", line[i]):
-                        line.insert(i, "Jo")  # right after such a word a number may stay
+                    if line[i - 1] in self.ORDER and re.search("[5-9]", line[i]) and not re.fullmatch(r"\d{3}( – |[ .-])\d\d\1\d{4}", line[i]):
+                        line.insert(i, "Jo")  # right after such a word a number may stay, except an SSN
             text = "\n".join(T.tidy(gap.join(x)).strip(" #*-") for x in lines)  # as `head` gives them
             self.assertNotRegex(T.blank(text), "[5-9]", text)
 

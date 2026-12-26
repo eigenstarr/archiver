@@ -262,9 +262,13 @@ class PrivateThings(Case):
         "Tax IDs: Alder LLC 987654321; Birch LLC 876543219": "Tax IDs: Alder LLC …; Birch LLC …", "987654321 Jo Birch\nTotal 12\nForm W-9": "… Jo Birch; Total 12; Form W-9",
         "Tax ID on request\nInvoice number\n555666777": "Tax ID on request; Invoice number; …", "Invoice number Tax ID\n555666777 12-3456789": "Invoice number Tax ID; … …", "Tax ID: 12-3456789\n555666777 Main order": "Tax ID: …; … Main order",
         "Employer ID 12 3456789 or 12.3456789": "Employer ID … or …", "W-9 of Jo 987-654-321, Al 876 543 219": "W-9 of Jo …, Al …", "W-9 987/65/4321": "W-9 …", "W-9 line 100 987-65-4321-01": "W-9 line 100 …-01", "W-9 100 200 987 65 4321": "W-9 …", "W-9 1,987-65-4321": "W-9 1,…",
+        "Form W-9\nCustomer: 987-65-4321, Policy # 987 65 4321": "Form W-9; Customer: …, Policy # …", "SSN\nInvoice 987.65.4321": "SSN; Invoice …", "SSN, claim no. 2-987-65-4321, order 88 987-65-4321": "SSN, claim no. 2-…, order 88 …", "W-9 case 9 8 7 6 5 4 3 2 1": "W-9 case …",
+        "Form 8879 Jo Birch 987654321": "Form 8879 Jo Birch …", "Form 8879-EO, 12-3456789": "Form 8879-EO, …",
         "SSN 9 8 7 6 5 4 3 2 1 2025": "SSN … 2025", "SSN 9 8 7 6 5 4 3 2 1 8 7 6 5 4 3 2 1 9": "SSN …", "Invoice 88 987654321 Form W-9": "Invoice 88 … Form W-9", "Form W-9 987654321 USD 12.00": "Form W-9 … USD 12.00",
         "Schedule K-1 (Form 1065)\nPartner's identifying number\n123-45-6789": "Schedule K-1 (Form 1065); Partner's identifying number; …"}
     BANKS = {
+        "Form 1099-NEC 2025\nRECIPIENT'S TIN Account number (see instructions)\n987-65-4321 000123456789": "Form 1099-NEC 2025; RECIPIENT'S TIN Account number (see instructions); …", "Form 1098 Mortgage interest\nAccount number (see instructions)\n0001 2345 67": "Form 1098 Mortgage interest; Account number (see instructions); …",
+        "Tax ID on file, acct. 0001234567": "Tax ID on file, acct. …", "W-9 of Jo, A/C No. 0001234567": "W-9 of Jo, A/C No. …", "First Bank\na/c 000123456789 Jo Birch": "First Bank; a/c … Jo Birch",
         "First Bank\nRouting numbers: ACH 021000021, wire 876543219": "First Bank; Routing numbers: ACH …, wire …", "First Bank\nAccount number:\nCustomer number:\n000123456789\n4471": "First Bank; Account number:; Customer number:; …; 4471",
         "First Bank\nYour account number is 000123456789.": "First Bank; Your account number is ….", "First Bank\nAccount number for direct deposit: 000123456789": "First Bank; Account number for direct deposit: …", "First Bank\nAccount: Checking 000123456789": "First Bank; Account: Checking …",
         "First Bank\nAccount number\nChecking 000123456789\nSavings 000987654321": "First Bank; Account number; Checking …; Savings …", "Account number: Routing number: 021000021\n000123456789": "Account number: Routing number: …; …",
@@ -323,7 +327,7 @@ class PrivateThings(Case):
                 "First Bank account\nInvoice no. 555666777, order # 555666778\nCustomer ID: 5556667\nTracking 1Z999AA10123456784", "First Bank account\n1/15 4471 01/31/2025 4471 1,250,000.00 $1250000 US$1250000 1250000.00 USD 1250000 or 1250000 € for 4471", "First Bank account\n31.12.2025 01-15-2025 2024 - 2025",
                 "First Bank account\n+1 212 555 0147, +44 20 7946 0958, 212 555 0147, (212)555-0147, 1-212-555-0147", "Form 1040\nSold for $125000000, 125000000.00 or USD 125,000,000",
                 "First Bank\nAccount number\nCall 212-555-0147 or (212) 555-0147\n212-555-0147\n2025-12-31\nSpringfield 62704-1234", "Form W-9 from 192.168.10.1234 and 192.168.1.20", "Form W-9, version 2.987.65.4321 or 987.65.4321.1", "Form W-2 months 1 2 3 4 5 6 7 8 9 10 11 12", "Bank account? Call 212-555-0147",
-                "Customer account 44710023", "Savings account 1250000.00", "The bank was built in 1987654"]
+                "Customer account 44710023", "A/C repair, 1 year of service\nUnit 44710023, part 123-45-6789, model 555666777\nOrder 12-3456789", "Form W-9, order 12-3456789, claim no. 302-1234567-1234567", "Invoice 123-45-6789", "Savings account 1250000.00", "The bank was built in 1987654"]
         for i, text in enumerate(fine):
             self.put(f"f{i:02}.txt", text)
         self.run_tool("init")

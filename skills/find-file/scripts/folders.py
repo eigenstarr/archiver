@@ -116,14 +116,15 @@ NUMBERED = re.compile(rf"(?i){OTHER}[^\n]{{0,20}}$")
 FROM, TO, DASH = r"(?<![^\W_])", r"(?![^\W_])", "[-‐‑–−]"  # words may be joined_like_this
 TAX_ID = rf"""{FROM}(?: ssns? | s\.[ ]?s\.(?:[ ]?n\b\.?|(?=[ ]?(?:\#|nos?\b|number))) | ss(?=[ ]?(?:\#|nos?\b|number|\n|\Z)) | itins? | (?-i:F?EINs?|TINs?) | (?:f?ein|tin)(?=[ ]*(?:[:#|\n]|\Z)) | soc(?:ial|\.)?[ _-]?sec(?:urity|\.)
     | tax[ _-]?payer(?:['’]?s)? | identifying[ _](?:number|no) | (?:tax | (?:fed(?:eral)?|employer|payer|recipient)(?:['’]?s)?(?:[ _](?:fed(?:eral)?|tax))?)[ _-]?(?:i\.?d\.?s?|identif[a-z]+) ){TO}"""
-TAX_FORM = rf"(?:{FROM}|(?<=form))(?:w[-‐‑–]?(?:2[cg]?|4|9)|k[-‐‑–]1|(?<![$€£.,-])(?:1040|1065|1098|1099|1120)(?![.,]?\d)(?:[-‐‑–]?[a-z]{{1,4}})?){TO}"
+TAX_FORM = rf"(?:{FROM}|(?<=form))(?:w[-‐‑–]?(?:2[cg]?|4|9)|k[-‐‑–]1|(?<![$€£.,-])(?:1040|1065|1098|1099|1120|8879)(?![.,]?\d)(?:[-‐‑–]?[a-z]{{1,4}})?){TO}"
 TAX_WORD = re.compile(rf"(?ix) {TAX_ID} | {TAX_FORM}")
 BANK_WORD = re.compile(rf"(?i){FROM}(?:bank(?:s|ing)?|routing|deposits?|checking|savings|aba|rtn){TO}")
-ACCOUNT_WORD = re.compile(rf"(?i){FROM}(?:(?:account|acct)s?|routing|aba|rtn){TO}")
+ACCOUNT_WORD = re.compile(rf"(?i){FROM}(?:(?:account|acct)s?|a/c|routing|aba|rtn){TO}")
 # In a text with such words every number that can be private goes, wherever it stands: a PDF gives labels and numbers in any order. When in doubt it goes too.
 # Only LABELED and AMOUNT stay, and in a text about a bank also dates, phone numbers and postcodes, which can look like an account.
 JOIN = rf"(?:[ \u00a0]?{DASH}[ \u00a0]?|[ \u00a0])"  # between the parts of a number
-LABELED = rf"""(?!(?:(?<=of[ ])|(?<=for[ ])|(?<=(?:of|or)[ ]\w{{3}}[ ]))customer[^\w\n]*\d){OTHER}(?:[ \u00a0#:.-]|(?:nos?|numbers?|ids?)\b)*\d[^\W_]*(?:{DASH}\d+)*"""  # the SSN "of customer: ..." is not a customer's number
+LIKE_SSN = rf"(?:(?:\d+{DASH})*\d{{3}}(?:{JOIN}\d\d{JOIN}|\.\d\d\.)\d{{4}}(?!\d)|\d(?:[ \u00a0-]{{1,3}}\d(?!\d)){{8}})"  # or with one digit to a box
+LABELED = rf"""(?!(?:(?<=of[ ])|(?<=for[ ])|(?<=(?:of|or)[ ]\w{{3}}[ ]))customer[^\w\n]*\d){OTHER}(?:[ \u00a0#:.-]|(?:nos?|numbers?|ids?)\b)*(?!{LIKE_SSN})\d[^\W_]*(?:{DASH}\d+)*"""  # the SSN "of customer: ..." is not a customer's number, and some policy numbers are SSNs
 AMOUNT = r"[$€£¥][ ]?\d+ | (?<!\d)(?!0\d)\d+\.\d\d?(?!\.?\d)"
 REST = rf"(?:(?:{JOIN}|[ ]?[|/][ ]?)\d\d(?:{JOIN}|[ ]?[|/][ ]?)\d{{4}}|(?<!\d\.\d{{3}})\.\d\d\.\d{{4}}(?!\.\d))(?!\d)"  # of an SSN
 TAX_NUMBER = re.compile(rf"""(?ix) {LABELED} | {AMOUNT} | (?P<ours> (?<!\d)\d{{3}}{REST} | (?<!\d)(?:\d\d{JOIN}\d{{7}} | \d{{9}} | (?<!\d\.)\d\d\.\d{{7}}(?!\.\d))(?!\d) | (?<!\d)\d{{3}}(?:{JOIN}\d{{3}}(?!\d)){{2,}}(?:{REST})?
@@ -1169,7 +1170,8 @@ def uncarded(text):
 def blank(text):
     """A text without the numbers of cards, bank accounts and people's taxes. It keeps its lines."""
     text = without_ibans(text)
-    kinds = [TAX_NUMBER] * bool(TAX_WORD.search(text)) + [BANK_NUMBER] * bool(BANK_WORD.search(text) and ACCOUNT_WORD.search(text))
+    tax = TAX_WORD.search(text)  # tax forms have a box for an account number, and no word for a bank
+    kinds = [TAX_NUMBER] * bool(tax) + [BANK_NUMBER] * bool(ACCOUNT_WORD.search(text) and (BANK_WORD.search(text) or tax))
     out = list(text)
     for m in itertools.chain(*(kind.finditer(text) for kind in kinds)):
         if m["ours"] and len(re.findall(r"\d", m[0])) > 5:

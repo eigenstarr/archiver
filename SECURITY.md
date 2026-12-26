@@ -13,12 +13,12 @@ Apart from that it writes three things, all inside the folder you chose, and mak
 If the name or the first lines of a file look like a password, key or login, it is listed by name only. These numbers are left out of its line and of the script's records:
 
 - card numbers and IBANs
-- in a paper about US taxes, every number that looks like a social security, taxpayer or employer number. A word such as `SSN`, `Tax ID` or `W-9` in its first lines tells
+- in a paper about US taxes, every number that looks like a social security, taxpayer or employer number. A word such as `SSN`, `Tax ID` or `W-9` in its first lines tells. If it also has a word such as `Account`, every number of 6 digits or more
 - in a paper about a bank account or a routing number, every number of 6 digits or more
 
-This also blanks some ordinary numbers in such papers, such as a purchase order number. Dates, amounts, phone numbers and postcodes stay, and so does a number right after a word such as `Invoice`, `Order` or `Customer`. You still find a file by a number that was blanked.
+This also blanks some ordinary numbers in such papers, such as a purchase order number. Dates, amounts, phone numbers and postcodes stay, and so does a number right after a word such as `Invoice`, `Order` or `Customer`, unless it is written like `987-65-4321`. You still find a file by a number that was blanked.
 
-This is a guess, so don't count on it. It misses a paper that doesn't say in its first lines what it is about, a private number right after a word such as `Customer`, and the tax and account numbers of other countries. A number in the name of a file is still shown, and so is one that you or an agent put in a description. So is one in a line under `Not here yet` that an earlier version made, until the file arrives: the script can't tell such a line from one that you wrote.
+This is a guess, so don't count on it. It misses a paper that doesn't say in its first lines what it is about, a private number written another way right after a word such as `Customer`, and the tax and account numbers of other countries. A number in the name of a file is still shown, and so is one that you or an agent put in a description. So is one in a line under `Not here yet` that an earlier version made, until the file arrives: the script can't tell such a line from one that you wrote.
 
 None of this hides the file from your agent, which can still search and read it. Anyone who can open a folder can read its index. Set up private areas separately.
 
