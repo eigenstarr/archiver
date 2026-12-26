@@ -43,7 +43,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import textwrap
 import threading
 import time
 import types
@@ -329,7 +328,7 @@ class Clauses:
         out = {}
         for i, x in self.each("lvl", "ilvl", xml):
             kind, text, start, again, style = (self.value(t, x) for t in ("numFmt", "lvlText", "start", "lvlRestart", "pStyle"))
-            out[whole(i)] = kind, text or "", whole(start, 0), whole(again, 9), style, "<w:isLgl" in x
+            out[whole(i)] = kind, text or "", whole(start, 0), whole(again, 9), style, bool(re.search(r'<w:isLgl(?!\s[^<>]*?w:val="(?:0|false|off)")', x))
         return out
 
     def number(self, settings):
@@ -376,7 +375,9 @@ class Clauses:
                 raise KeyError
             return COUNTED["decimal" if plain and how != "decimalZero" or not counts[i] and how != "none" else how](counts[i])  # a legal list has "Article IV" and then "4.1"
         try:
-            out = re.sub(r"%(\d)", lambda m: shape(int(m[1]) - 1), text).strip()
+            out = re.sub(r"%(\d)", lambda m: shape(int(m[1]) - 1), text[:101]).strip()
+            if len(text) > 100 or len(out) > 100:  # made to fill the memory: it would stand before every paragraph
+                raise KeyError
         except KeyError:  # a kind or a count we don't know: no number is better than a wrong one
             self.unsure = True
             return ""

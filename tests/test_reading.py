@@ -731,6 +731,16 @@ class Clauses(Case):
         self.assertEqual(self.doc([(a(0, 9), "x")], name="c.docx"), "x")
         self.assertEqual(self.doc([(a(0), "x"), (a("z"), "y")], self.abstract(start="z", more={0: '<w:lvlRestart w:val="-"/>'}), name="d.docx"), "0. x\ny")
 
+    def test_a_number_made_to_be_huge_is_left_out(self):
+        for i, abstract in enumerate((self.abstract([("decimal", "x" * 5000 + "%1")]), self.abstract([("upperLetter", "%1")], start=99999), self.abstract([("upperRoman", "%1" * 50)], start=3888))):
+            out = self.doc([(self.at(0), "word")] * 50, abstract, name=f"h{i}.docx")
+            self.assertLess(len(out), 500)
+            self.assertIn("are left out", out)
+
+    def test_legal_numbers_switched_off(self):
+        abstract = self.abstract([("upperRoman", "%1."), ("decimal", "%1.%2")], {1: '<w:isLgl w:val="0"/>'})
+        self.assertEqual(self.doc([(self.at(0), "x"), (self.at(1), "y")], abstract), "I. x\nI.1 y")
+
     def test_deleted_and_changed_paragraphs(self):
         a = self.at
         gone = a(0) + '<w:rPr><w:del w:id="1" w:author="Bo"/></w:rPr>'
