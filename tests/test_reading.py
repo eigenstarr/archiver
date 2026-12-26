@@ -232,8 +232,8 @@ class Excel(Case):
 
 class Tables(Case):
     """No figures from a table in an index, whatever the file."""
-    ROWS = [["Name", "Salary (gross)", "From"], ["Maud", "61,234 EUR gross per year"], ["Ben", "EUR 58,500 p.a."], ["Al", "70000 euros"], ["Di", "£61"], ["Bo", "52k p.a."], ["Eve", "all 12 months"]]
-    HEAD = ["Name | Salary (gross) | From", "Maud", "Ben", "Al", "Di", "Bo", "Eve | all 12 months"]
+    ROWS = [["Name", "Salary (gross)", "From"], ["Maud", "61,234 EUR gross per year"], ["Ben", "EUR 58,500 p.a."], ["Al", "70000 euros"], ["Di", "£61"], ["Bo", "52k p.a."], ["Cy", "61k EUR"], ["Flo", "EUR 61k"], ["Gus", "61k per year"], ["Hal", "95 per hour"], ["Ida", "95/day"], ["Eve", "all 12 months"]]
+    HEAD = ["Name | Salary (gross) | From", "Maud", "Ben", "Al", "Di", "Bo", "Cy", "Flo", "Gus", "Hal", "Ida", "Eve | all 12 months"]
 
     def ods(self, rows):
         xml = "".join("<table:table-row>" + "".join(f'<table:table-cell office:value-type="{"string" if isinstance(c, str) else "float"}"><text:p>{escape(str(c))}</text:p></table:table-cell>' for c in row) + "</table:table-row>" for row in rows)
@@ -250,6 +250,12 @@ class Tables(Case):
         for name in ("a.xlsx", "b.ods", "c.csv"):
             self.assertIn("61,234 EUR", self.run_tool("read", name))
 
+    def test_other_cells_with_a_figure_may_stay(self):
+        self.save("a.csv", b"Name,Where\nNed,Unit 4 Leeds\nEve,all 12 months\nJo,2 kids\nMia,Chf 95 rate\n"), self.run_tool("init")
+        self.assertEqual(self.stored()["files"]["a.csv"]["head"], ["Name | Where", "Ned | Unit 4 Leeds", "Eve | all 12 months", "Jo | 2 kids", "Mia"])
+        for sum_ in ("19 % more", "80 euros", "1.5m dollars", "95 an hour", "95 pro Stunde"):
+            self.assertFalse(tool().wordy(sum_), sum_)
+
     def test_an_open_document_sheet_is_read_in_rows(self):
         xml = ('<office:body><table:table table:name="Rates"><table:table-row><table:table-cell><office:annotation><dc:creator>Bo</dc:creator><text:p>ask me</text:p></office:annotation><text:p>Acme</text:p></table:table-cell>'
                '<table:table-cell table:number-columns-repeated="2"/><table:table-cell office:value-type="float"><text:p>1,250.50</text:p></table:table-cell><table:table-cell table:number-columns-repeated="16000"/></table:table-row></table:table>'
@@ -262,8 +268,17 @@ class Tables(Case):
             self.save(f"{i}.xlsx", book(("S", rows))), self.save(f"{i}.ods", self.ods(rows)), self.save(f"{i}.csv", f"Service,{heading}\nStripe,hunterZZ\n".encode())
             self.save(f"{i}.docx", pack({"word/document.xml": "<w:tbl>" + "".join(f"<w:tr>{''.join(f'<w:tc><w:p><w:t>{c}</w:t></w:p></w:tc>' for c in r)}</w:tr>" for r in rows) + "</w:tbl>"}))
         self.save("fine.csv", b"Secret Santa,Pinboard\nMaud,x\n"), self.run_tool("init")
+        for name, words in {"trade.txt": "Trade secrets\nWhat we know stays with us.", "tokens.html": "<h1>Design tokens</h1><p>Overview</p>", "pin.txt": "Pin\nTurn it left", "last.txt": "Notes on the\nsecret"}.items():
+            self.put(name, words)
+        for name, words in {"pin2.txt": "Bank\nPin\n4471", "tok.txt": "Notes\nAccess key\nAKIAfoo7Bar", "tok2.txt": "Token:\nabc-def-ghi"}.items():
+            self.put(name, words)
+        self.run_tool("update")
+        for name in ("trade.txt", "tokens.html", "pin.txt", "last.txt"):
+            self.assertNotRegex(self.index(), rf"password or key\]\({name}")
+        for name in ("pin2.txt", "tok.txt", "tok2.txt"):
+            self.assertRegex(self.index(), rf"password or key\]\({name}")
         self.assertNotIn("hunterZZ", self.index() + json.dumps(self.stored()))
-        self.assertEqual(self.index().count("may hold a password or key]"), 24)
+        self.assertEqual(self.index().count("may hold a password or key]"), 27)
         self.assertIn("[Secret Santa | Pinboard; Maud | x](fine.csv)", self.index())
 
 
@@ -398,6 +413,9 @@ class Limits(Case):
         self.save("a.xlsx", pack({self.SHEET: "<row><c><v>845</v></c></row><row>" + "<c/>" * 20_000 + "</row>"})), self.run_tool("init")
         self.assertRegex(self.run_tool("find", "zebra"), r"(?m)^Searched only in part.*: a\.xlsx$")
         self.assertIn("only a part", self.run_tool("read", "a.xlsx"))
+        out = self.run_tool("find", "845")
+        self.assertIn("a.xlsx | ", out)
+        self.assertRegex(out, r"(?m)^Searched only in part.*: a\.xlsx$")
 
 
 def mail(body="Hello", subject="Rates", files=(), html=None, **more):
@@ -498,15 +516,24 @@ class Email(Case):
 
     def test_an_invitation_keeps_its_time_and_place(self):
         event = ("BEGIN:VCALENDAR\nBEGIN:VTIMEZONE\nBEGIN:STANDARD\nDTSTART:19701025T030000\nEND:STANDARD\nEND:VTIMEZONE\nBEGIN:VEVENT\nSUMMARY:Rates\\, again\nDTSTART;TZID=Europe/Berlin:20260301T140000\nDTEND:20260301T150000Z\n"
-                 "LOCATION:Room Ze\n bra\nEND:VEVENT\nEND:VCALENDAR")
+                 "LOCATION:Room Ze\n bra\nDESCRIPTION:Bring the\\nlease\nBEGIN:VALARM\nDESCRIPTION:Reminder\nEND:VALARM\nEND:VEVENT\nEND:VCALENDAR")
         out = self.read(self.alternative(("text/plain", "You are invited."), ("text/html", "<p>You are invited.</p>"), ("text/calendar; method=REQUEST", event)), "a.eml")
-        self.assertTrue(out.endswith("\nYou are invited.\nSummary: Rates, again\nStart: 2026-03-01 14:00\nEnd: 2026-03-01 15:00 UTC\nLocation: Room Zebra"), out)
+        self.assertTrue(out.endswith("\nYou are invited.\nSummary: Rates, again\nStart: 2026-03-01 14:00 Europe/Berlin\nEnd: 2026-03-01 15:00 UTC\nLocation: Room Zebra\nDescription: Bring the lease"), out)
+        for gone in (event.replace("BEGIN:VCALENDAR", "BEGIN:VCALENDAR\nMETHOD:CANCEL"), event.replace("BEGIN:VEVENT", "BEGIN:VEVENT\nSTATUS:CANCELLED")):
+            self.assertIn("\nCANCELLED\nSummary: Rates, again\n", self.read(self.alternative(("text/plain", "x"), ("text/calendar", gone)), "b.eml"))
 
     def test_a_web_page_that_says_more_wins_from_the_plain_version(self):
         out = self.read(self.alternative(("text/plain", "This mail needs an HTML viewer."), ("text/html", "<table><tr><td>Acme</td><td>845</td></tr></table>")), "a.eml")
         self.assertIn("Acme | 845", out)
         self.assertNotIn("viewer", out)
         self.assertIn("ends in May", self.read(self.alternative(("text/plain", "See the web version"), ("text/html", "<p>The contract with Acme ends in May unless we both sign</p>")), "b.eml"))
+
+    def test_the_version_for_google_is_left_out(self):
+        amp = ("text/x-amp-html", "<style>x{}</style><p>dynamic 999 one two three four five six seven</p>")
+        out = self.read(self.alternative(("text/plain", "See the web version"), amp, ("text/html", "<p>Rate 845</p>")), "a.eml")
+        self.assertIn("Rate 845", out)
+        self.assertNotIn("999", out)
+        self.assertNotIn("999", self.read(self.alternative(("text/plain", "Rate 845"), amp), "b.eml"))
 
     def test_words_are_not_split_by_their_looks(self):
         out = self.read(b"From: a@b.test\nTo: c@d.test\nContent-Type: text/html\n\n<p>Day ra<b>te</b> 8<span class=x>45</span></p><p>Zah&shy;lung</p>", "a.eml")

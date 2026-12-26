@@ -86,7 +86,7 @@ SEALED = set("""
 SKIPPED = {"node_modules", "__pycache__"}
 BIG = 50_000_000
 DEPTH = 20_000_000  # how far into a file we read its text
-PATIENCE, PDF_PATIENCE = 10, 30  # seconds of work for one file, and for all the PDFs in it
+PATIENCE, PDF_PATIENCE = 30, 30  # seconds of work for one file, and for all the PDFs in it
 COLUMNS, CELL_SIZE = 16_384, 32_767  # what Excel allows
 READER = 2  # goes up when files read differently than before; then those in AGAIN are read once more
 # Text like this is never copied into an index or our records.
@@ -94,7 +94,7 @@ SECRET_NAME = re.compile(r"(?i)secret(?!ar)|credential|passw|api.?key|^id_(rsa|d
 PASSWORD = r"password|passwd|passphrase|passcode|passwort|kennwort|mot de passe|contraseña|\bsenha\b"
 SECRET_HINT = re.compile(f"(?i){PASSWORD}")
 SECRET_TEXT = re.compile(rf"""(?i)PRIVATE KEY|({PASSWORD}|secret|token|api[ _-]?key|access[ _-]?key|\bpin|\bpin code)\w*["']?\s*([:=]|is\b)\s*\S""")
-SECRET_CELL = re.compile(r"(?i)[\W_]*(?:[^\W_]+[ _-]+){0,3}(?:pwd|pin(?: code)?|api[ _-]?key|access[ _-]?key|token|secret)s?[\W_]*")  # the heading of a column of secrets
+SECRET_CELL = re.compile(r"(?i)[\W_]*(?:[^\W_]+[ _-]+){0,3}(?:pwd|pin(?: code)?|api[ _-]?key|access[ _-]?key|token|secret)s?[\W_]*")  # what stands above or before a secret
 REASONS = "link, not followed|not indexed inside|has its own setup|could not be opened"  # what we say about places we don't enter
 ENTRY = re.compile(r"\* \[(.+?)\]\((\S+?)\)(?: - (.*))?$")
 
@@ -134,6 +134,8 @@ FORMATS = {**dict.fromkeys([1, 3, 37, 38, 41, 42], "0"), **dict.fromkeys([2, 4, 
 BINARY = (b"PK\3\4", b"\xd0\xcf\x11\xe0", b"\xff\xd8\xff", b"\x89PNG", b"\x1f\x8b")  # how files that are not text begin
 MAIL = {"subject", "from", "to", "cc", "bcc", "date", "reply-to", "return-path", "received", "message-id", "mime-version", "content-type", "content-transfer-encoding", "x-unsent"}
 PACKINGS = {"", "7bit", "8bit", "binary", "base64", "quoted-printable", "x-uuencode", "uuencode", "uue", "x-uue"}
+# A sum in words: 61k, 19%, 80 euros, 95 per hour.
+SUM = re.compile(r"(?i)\d\s*(?:[km]|mio|bn)\b|%|\b(?:eur|euros?|usd|dollars?|gbp|pounds?|chf|francs?|sek|nok|dkk|pln|czk|jpy|yen|cad|aud|inr|cny)\b|(?:\bper|\ban?|\bpro|/)\s*(?:hour|hr|day|week|month|year|annum|stunde|tag|woche|monat|jahr)\b")
 # What a person sees in Word and PowerPoint files. Everything else between tags is left out: deleted text, field codes, positions of drawings.
 SEEN = re.compile(r"""<(?:\w+:)?(?:t(?:\s[^<>]*)?>([^<]*)|textpath\b[^<>]*?\sstring="([^"]*)"|(br|cr|tab|ptab|noBreakHyphen|comment)\b([^<>]*)>|(tbl|tr|tc)(?:\s[^<>]*)?>|grid(Span|Before)\s[^<>]*?w:val="(\d{1,4})")|</(?:\w+:)?(?:p|(tbl|tr|tc))>""")
 UNSEEN = re.compile(r"""<mc:Fallback\b.*?(?:</mc:Fallback>|\Z)|<w:moveFrom(?:\s[^<>]*)?(?<!/)>.*?(?:</w:moveFrom>|\Z)|<a:fld\b[^<>]*type="slidenum".*?(?:</a:fld>|\Z)""", re.S)
@@ -401,7 +403,7 @@ def setting(tag):
 def wordy(s):
     """Whether a cell can be shown in an index: it holds words, and nothing that could be a sum."""
     digits, letters = (sum(map(f, s)) for f in (str.isdigit, str.isalpha))
-    return digits < 3 and letters > (3 if digits else 0) and not any(unicodedata.category(c) == "Sc" for c in s)
+    return digits < 3 and letters > (3 if digits else 0) and not (digits and SUM.search(s)) and not any(unicodedata.category(c) == "Sc" for c in s)
 
 
 def alphabet(name):
@@ -426,10 +428,16 @@ def event(ics):
     ics = re.sub(r"\r?\n[ \t]", "", ics)
     out = []
     for block in re.findall(r"BEGIN:VEVENT(.*?)(?:END:VEVENT|\Z)", ics, re.S):
-        for key, say in (("SUMMARY", "Summary"), ("DTSTART", "Start"), ("DTEND", "End"), ("LOCATION", "Location")):
-            m = re.search(rf"^{key}\b[^:\n]*:(.*)$", block, re.M)
-            v = re.sub(r"\\(.)", lambda m: " " if m[1] in "nN" else m[1], m[1]).strip() if m else ""
-            v = re.sub(r"^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)\d\d(Z?))?$", lambda m: f"{m[1]}-{m[2]}-{m[3]}" + (f" {m[4]}:{m[5]}" if m[4] else "") + (" UTC" if m[6] else ""), v)
+        block = re.sub(r"BEGIN:VALARM.*?(?:END:VALARM|\Z)", "", block, flags=re.S)
+        if re.search(r"(?m)^STATUS:CANCELLED", block) or re.search(r"(?m)^METHOD:CANCEL", ics):
+            out.append("CANCELLED")
+        for key, say in (("SUMMARY", "Summary"), ("DTSTART", "Start"), ("DTEND", "End"), ("LOCATION", "Location"), ("DESCRIPTION", "Description")):
+            m = re.search(rf"^{key}((?:;[^:\n]*)?):(.*)$", block, re.M)
+            v = re.sub(r"\\(.)", lambda m: " " if m[1] in "nN" else m[1], m[2]).strip() if m else ""
+            when = re.fullmatch(r"(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)\d\d(Z?))?", v)
+            if when:
+                zone = re.search(r'TZID="?([^";]+)', m[1])
+                v = "-".join(when.groups()[:3]) + (f" {when[4]}:{when[5]}" if when[4] else "") + (" UTC" if when[6] else f" {zone[1]}" if zone else "")
             out += [f"{say}: {v}"] if v else []
     return "\n".join(out) or ics
 
@@ -782,7 +790,7 @@ class Reader:
             texts = [(k, body) for k, body, _ in inner if body.strip()]
             if kind == "multipart/alternative":  # the same words twice, plain and as a web page
                 plain = next((body for k, body in texts if k == "text/plain"), "")
-                page = next((body for k, body in texts if k not in {"text/plain", "text/calendar"}), "")
+                page = next((body for k, body in texts if k == "text/html" or "multipart" in k), "")  # and not the one for Google
                 texts = [("", page if page and (not plain or richer(page, plain)) else plain), *(x for x in texts if x[0] == "text/calendar")]
             return "\n\n".join(body for _, body in texts), [f for _, _, files in inner for f in files]
         if sort not in {"text", "multipart"} or m.get_filename() or m.get_content_disposition() == "attachment":
@@ -994,6 +1002,15 @@ def split_index(body, known=lambda line: False):
     return theirs.strip("\n") + ("\n\n" if theirs.strip() and extra else "") + extra, lines
 
 
+def follows(rows):
+    """Whether something that can be a secret stands under a word for one. "Trade secrets" can be a heading as well."""
+    for row, below in zip(rows, [*rows[1:], []]):
+        if any(len(c) < 60 and SECRET_CELL.fullmatch(c) for c in row):
+            # In a table that is any word on its own, elsewhere one that isn't like a word.
+            if any(re.fullmatch(r"\S{4,}" if len(row) > 1 else r"(?=.*(?:\d|[a-z][A-Z]|\w[^\w\s]\w))\S{4,}", c) for c in below):
+                return True
+
+
 def sound(data):
     """Whether everything inside the records is of the right kind."""
     def all_(kind, values):
@@ -1111,7 +1128,7 @@ class Folder:
         if self.closed(path, st):
             return "private"
         text = "\n".join(lines).replace(" | ", ": ")  # two cells of a sheet can be a name and its secret
-        if SECRET_NAME.search(os.path.basename(path)) or SECRET_HINT.search(text) or SECRET_TEXT.search(text) or any(SECRET_CELL.fullmatch(c) for x in lines for c in x.split(" | ")):
+        if SECRET_NAME.search(os.path.basename(path)) or SECRET_HINT.search(text) or SECRET_TEXT.search(text) or follows([x.split(" | ") for x in lines]):
             return "may hold a password or key"
 
     def records_mode(self, gid):
@@ -1851,6 +1868,7 @@ def cmd_find(a):
         line = match(f"{p} {e.get('title', '')} {e.get('note', '')}")
         if line | body:
             found[p] = (line, line | body)
+            cut += [p] if part else []
             continue
         if missed:
             inner.append((p, missed))
