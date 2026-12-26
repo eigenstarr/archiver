@@ -42,8 +42,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
+import types
 import unicodedata
 import urllib.parse
 import zipfile
@@ -133,7 +135,7 @@ BINARY = (b"PK\3\4", b"\xd0\xcf\x11\xe0", b"\xff\xd8\xff", b"\x89PNG", b"\x1f\x8
 MAIL = {"subject", "from", "to", "cc", "bcc", "date", "reply-to", "return-path", "received", "message-id", "mime-version", "content-type", "content-transfer-encoding", "x-unsent"}
 PACKINGS = {"", "7bit", "8bit", "binary", "base64", "quoted-printable", "x-uuencode", "uuencode", "uue", "x-uue"}
 # What a person sees in Word and PowerPoint files. Everything else between tags is left out: deleted text, field codes, positions of drawings.
-SEEN = re.compile(r"""<(?:\w+:)?(?:t(?:\s[^<>]*)?>([^<]*)|textpath\b[^<>]*?\sstring="([^"]*)"|(br|cr|tab|ptab|noBreakHyphen|comment)\b([^<>]*)>)|</(?:\w+:)?p>""")
+SEEN = re.compile(r"""<(?:\w+:)?(?:t(?:\s[^<>]*)?>([^<]*)|textpath\b[^<>]*?\sstring="([^"]*)"|(br|cr|tab|ptab|noBreakHyphen|comment)\b([^<>]*)>|(tbl|tr|tc)(?:\s[^<>]*)?>|grid(Span|Before)\s[^<>]*?w:val="(\d{1,4})")|</(?:\w+:)?(?:p|(tbl|tr|tc))>""")
 UNSEEN = re.compile(r"""<mc:Fallback\b.*?(?:</mc:Fallback>|\Z)|<w:moveFrom(?:\s[^<>]*)?(?<!/)>.*?(?:</w:moveFrom>|\Z)|<a:fld\b[^<>]*type="slidenum".*?(?:</a:fld>|\Z)""", re.S)
 STRING = re.compile(r"<t(?:\s[^<>]*)?>([^<]*)</t>")
 CELL = re.compile(r"""<c\b(?:\s+r="([A-Z]{1,3})\d*")?([^<>]*?)(?:/>|>(.*?)(?:</c>|\Z))""", re.S)
@@ -153,18 +155,122 @@ def plain(data):
     return b"\0" not in data
 
 
+def mark(op, wide="", deep=""):
+    """The start (T, R, C) or the end (t, r, c) of a table, a row or a cell, in a text that goes through laid()."""
+    return f"\1{op}{wide},{deep}\2"
+
+
+def laid(s):
+    """A text with its tables as lines: " | " between the cells, and empty cells kept, so that a sum stays under its heading."""
+    out, tables, beyond = [], [], 0
+
+    def end_cell(t):
+        if t.text is not None:
+            t.row += ["".join(t.text), *[""] * t.wide]
+            t.text = None
+
+    def end_row(t):
+        end_cell(t)
+        if t.row and any(x.strip() for x in t.row):
+            t.rows.append(t.row)
+        t.row = None
+
+    def end_table():
+        t = tables.pop()
+        end_row(t)
+        real, lines = any(sum(map(bool, map(str.strip, r))) > 1 for r in t.rows), []
+        for r in t.rows:
+            if real and not any("\n\n" in x and " | " in x for x in r):
+                lines.append(" | ".join(" ".join(x.split()) for x in r).rstrip(" |"))
+            else:  # a table for the looks of a page, or one around another table
+                lines += filter(str.strip, r)
+        (tables[-1].text if tables and tables[-1].text is not None else out).append("\n\n".join(["", *lines, ""]) if lines else "\n")
+
+    bits = re.split("\1(.)(\\d*),(\\d*)\2", s)
+    for i in range(0, len(bits), 4):
+        t = tables[-1] if tables else None
+        if t and t.text is None and bits[i].strip():  # words in a table but not in a cell
+            end_row(t)
+            t.rows.append([bits[i]])
+        elif not t or t.text is not None:
+            (t.text if t else out).append(bits[i])
+        op, wide, deep = bits[i + 1:i + 4] or ("", "", "")
+        if op and op in "Tt" and (beyond or op == "T" and len(tables) == 20):  # nobody nests tables this deep, but a broken file can
+            beyond += 1 if op == "T" else -1
+        elif op == "T":
+            tables.append(types.SimpleNamespace(rows=[], row=None, text=None, wide=0, below={}))
+        elif op == "t" and t:
+            end_table()
+        elif op in {"R", "r"} and t:
+            end_row(t)
+        elif op == "c" and t:
+            end_cell(t)
+        elif op == "C" and t:
+            end_cell(t)
+            t.row = t.row or []
+            while len(t.row) < 200 and t.below.get(len(t.row)):  # a cell from a row above comes down to here
+                t.below[len(t.row)] -= 1
+                t.row.append("")
+            t.text, t.wide = [], min(int(wide or 1), 50) - 1
+            for k in range(t.wide + 1 if deep and len(t.row) < 200 else 0):
+                t.below[len(t.row) + k] = int(deep) - 1
+        elif op == "B" and t:  # columns that this row leaves out at its start
+            t.row = [""] * min(int(wide or 0), 50)
+        elif op and not t:  # a row without a table
+            out.append(" ")
+        elif op == "S" and t:  # how wide this cell is, known only after its start
+            t.wide = min(int(wide or 1), 50) - 1
+    while tables:
+        end_table()
+    return "".join(out)
+
+
 def flat(xml, notes=True):
     """The text of a part of an OpenDocument file."""
     def note(m):
         return f"(comment: {' '.join(re.sub(r'<[^<>]+>', ' ', re.sub(r'<(dc:|meta:)[^<>]*>[^<]*', '', m[1])).split())}) " if notes else ""
     xml = re.sub(r"<office:annotation(?=[\s>])[^<>]*(?<!/)>(.*?)(?:</office:annotation>|\Z)", note, xml, flags=re.S)
     xml = re.sub(r"<text:(tracked-changes|page-number)\b[^<>]*(?<!/)>.*?(?:</text:\1>|\Z)", "", xml, flags=re.S)  # deleted text
+    def table(m):
+        same = re.search(r'columns-repeated="(\d{1,5})"', m[3])
+        op = {"table": "t", "table-row": "r"}.get(m[2], "c")
+        return mark(op) if m[1] else mark(op.upper(), same[1] if same else "") + (mark(op) if m[3].endswith("/") else "")
+    tables = "<table:table-cell" in xml
+    if tables:
+        xml = re.sub(r"<(/?)table:(table|table-row|(?:covered-)?table-cell)(?=[\s/>])([^<>]*)>", table, xml.replace("\1", ""))
     xml = re.sub(r"<text:(?:s|tab)\b[^<>]*>", " ", re.sub(r"</text:[ph]>|<text:line-break/>", "\n", xml))
-    return html.unescape(re.sub(r"<[^<>]+>", "", xml))
+    xml = html.unescape(re.sub(r"<[^<>]+>", "", xml))
+    return laid(xml) if tables else xml
 
 
-RICH = re.compile(r"\\([a-z]{1,32})(-?\d{1,9})? ?|((?:\\'[0-9a-f]{2})+)|(\\[^a-z]|[{}])|([^\\{}\r\n]+)", re.I | re.S)
-RICH_SIGNS = {"tab": "\t", "cell": " | ", "\\~": " ", "\\_": "-", "\\{": "{", "\\}": "}", "\\\\": "\\", "endash": "–", "emdash": "—", "bullet": "•", "lquote": "‘", "rquote": "’", "ldblquote": "“", "rdblquote": "”"}
+RICH = re.compile(r"\\([a-z]{1,32})(-?\d{1,10})? ?|((?:\\'[0-9a-f]{2})+)|(\\[^a-z]|[{}])|([^\\{}\r\n]+)", re.I | re.S)
+RICH_SIGNS = {"tab": "\t", "cell": " | ", "nestcell": " | ", "\\~": " ", "\\_": "-", "\\{": "{", "\\}": "}", "\\\\": "\\", "endash": "–", "emdash": "—", "bullet": "•", "lquote": "‘", "rquote": "’", "ldblquote": "“", "rdblquote": "”"}
+
+
+GAP = "\ue000"  # a space that has to stay
+
+
+def narrow(text):
+    """Pages of a PDF with less white between the columns. It goes from all lines of a table alike, so that a sum stays under its heading."""
+    out, table = [], []
+
+    def close():
+        used = 0
+        for x in table:
+            used |= int(re.sub(r"\S", "1", x).replace(" ", "0")[::-1] or "0", 2)  # a bit for every column with ink, the first one last
+        keep = [m.span() for m in re.finditer("1+(?:0{1,4}1+)*", f"{used:b}"[::-1])]
+        out.extend(re.sub("  +", lambda m: GAP * len(m[0]), "".join(x[a:b + 4] for a, b in keep).rstrip()) for x in table)
+        table.clear()
+
+    for line in text.expandtabs().replace("\f", "\n").split("\n"):
+        line = re.sub(r"\s", " ", line)
+        if len(line.strip()) > 60 and "   " not in line.strip():  # a line of text, not a row
+            close()
+            out.append(line.strip())
+        else:
+            table.append(line)
+    close()
+    return "\n".join(out)
 
 
 def joined_up(line):
@@ -181,8 +287,13 @@ def wording(xml):
     def said(m):
         if m[3]:
             return {"br": "\n", "cr": "\n", "tab": "" if "=" in m[4] else "\t", "ptab": "\t", "noBreakHyphen": "-", "comment": "Comment: "}[m[3]]  # a tab with settings is a tab stop
+        if m[5] or m[8]:
+            return mark(m[5][1].upper() if m[5] != "tbl" else "T") if m[5] else mark(m[8][1] if m[8] != "tbl" else "t")
+        if m[6]:
+            return mark(m[6][0], m[7])
         return m[1] if m[1] is not None else (m[2] or "") + "\n"
-    return html.unescape("".join(map(said, SEEN.finditer(UNSEEN.sub("", xml)))))
+    out = html.unescape("".join(map(said, SEEN.finditer(UNSEEN.sub("", xml.replace("\1", ""))))))
+    return laid(out) if "\1" in out else out
 
 
 def once(parts):
@@ -191,9 +302,18 @@ def once(parts):
 
 
 def untagged(page):
+    """The text of a web page."""
+    def table(m):
+        wide, deep = (re.search(rf"(?i)\b{k}\s*=\s*[\"']?(\d{{1,3}})\b", m[3]) for k in ("colspan", "rowspan"))
+        op = {"table": "t", "tr": "r"}.get(m[2].lower(), "c")
+        return mark(op) if m[1] else mark(op.upper(), wide[1] if wide else "", deep[1] if deep else "")
+    page = re.sub(r"<!--.*?(?:-->|\Z)", " ", page.replace("\1", ""), flags=re.S)
     page = re.sub(r"<(script|style)\b[^<>]*>.*?(?:</\1\s*>?|\Z)", " ", page, flags=re.S | re.I)
-    page = re.sub(r"</?(?:a|abbr|b|em|font|i|mark|small|span|strong|sub|sup|u|wbr)\b[^<>]*>", "", page, flags=re.I)  # these can be inside a word
-    return html.unescape(re.sub(r"<[^<>]+>", " ", page))
+    page = re.sub(r"<(/?)(table|tr|td|th)\b([^<>]*)>", table, page, flags=re.I)
+    page = re.sub(r"</span><span\b[^<>]*>|(?<=\d)<su[bp]\b[^<>]*>(?=\d)", " ", page, flags=re.I)  # "Rate" and "845" next to each other, and 845 with a note 1
+    page = re.sub(r"</?(?:abbr|b|em|font|i|mark|small|span|strong|sub|sup|u|wbr)\b[^<>]*>", "", page, flags=re.I)  # these can be inside a word
+    page = re.sub(r"<br\b[^<>]*>|</(?:p|div|li|h\d|title|dt|dd|section|article|header|footer|blockquote|pre|option)\s*>", "\n", page, flags=re.I)
+    return laid(html.unescape(re.sub(r"</?[^\W\d][^<>]*>|<[!?][^<>]*>", " ", page)))  # and not "a < b"
 
 
 def string(xml):
@@ -354,6 +474,7 @@ class Reader:
         self.left = BIG // 10 if brief else BIG  # counts what comes out, because a small file can unpack to one that fills the memory
         self.until, self.wait = time.thread_time() + PATIENCE, PDF_PATIENCE
         self.figures = self.words = False  # what the tables hold
+        self.wide = False  # whether the columns of a PDF stand side by side, as on the page
 
     def tick(self):
         if time.thread_time() >= self.until:
@@ -389,7 +510,7 @@ class Reader:
                 yield from self.sheets(z) if ext in EXCEL else self.tables(z) if ext == ".ods" else self.pages(z, ext)
         else:
             wide = start.startswith((b"\xff\xfe", b"\xfe\xff"))
-            letters, late, odd = ext in {".eml", ".mbox"}, ext in {".eml", ".mbox", ".rtf", ".html", ".htm"}, b"\0" in start and not wide
+            letters, late, odd = ext in {".eml", ".mbox"}, ext in {".eml", ".mbox", ".rtf", ".html", ".htm"}, start.rstrip(b"\0").count(b"\0") > len(start) // 100 and not wide
             if start.startswith(BINARY) or odd and not letters or ext not in PLAIN and not plain(start):
                 return
             data = f.read(max(self.size, 1 << 20) if late else self.size)  # these can start with pages of postmarks or fonts
@@ -415,6 +536,9 @@ class Reader:
                 for row in csv.reader(io.StringIO(out), delimiter=max("\t;,|", key=line.count)):
                     yield self.row(row)
             else:
+                said = re.search(rb"""(?i)(?:charset|encoding)\s*=\s*["']?([\w.:-]+)""", data[:1024]) if ext in TAGGED and not wide else None
+                if said:
+                    out = charset(data, said[1].decode()).lstrip("\ufeff")
                 yield from self.rich(out) if ext == ".rtf" else [untagged(out) if ext in TAGGED else out]
         if self.brief and self.figures and not self.words:
             yield "Only numbers"
@@ -438,8 +562,8 @@ class Reader:
     def rich(self, rtf):
         """The lines of an RTF file. Fonts, colours, styles, pictures and notes for programs stand in groups of their own."""
         m = re.search(r"\\ansicpg(\d{3,5})\b", rtf[:5000])
-        page = alphabet("cp" + m[1] if m else "") or "cp1252"
-        line, groups, hidden, spare, skip = [], [], False, 1, 0  # skip: letters for old programs, after a letter as a number
+        page = alphabet("cp" + m[1]) if m else "cp1252"
+        line, groups, hidden, spare, skip, table = [], [], False, 1, 0, False  # skip: letters for old programs, after a letter as a number
         for i, m in enumerate(RICH.finditer(rtf)):
             word, n, codes, sign, plain = m.groups()
             if not i % 1000:
@@ -448,13 +572,17 @@ class Reader:
                 groups.append((hidden, spare))
             elif sign == "}":
                 hidden, spare = groups.pop() if groups else (False, 1)
-            elif sign == "\\*" or word in {"fonttbl", "colortbl", "stylesheet", "info", "pict"}:
+            elif sign == "\\*" or word in {"fonttbl", "colortbl", "stylesheet", "info", "pict"} or word == "deleted" and n != "0":
                 hidden = True
             elif hidden:
                 continue
-            elif word in {"par", "line", "row", "page", "sect"} or sign in {"\\\n", "\\\r"}:
-                yield joined_up(line).rstrip(" |\t")
-                line = []
+            elif word in {"intbl", "itap", "pard"}:
+                table = word != "pard"
+            elif table and word in {"par", "line"}:
+                line.append(" ")
+            elif word in {"par", "line", "row", "nestrow", "page", "sect"} or sign in {"\\\n", "\\\r"}:
+                out, line = joined_up(line).rstrip(" |\t"), []
+                yield f"\n{out}\n" if table else out
             elif word == "uc":
                 spare = min(int(n or 1), 9)
             elif word == "u" and n:
@@ -471,15 +599,16 @@ class Reader:
     def pdf(self, f, path):
         if not shutil.which("pdftotext"):
             return ""
+        shape = narrow if self.wide else str
 
         def run(name, **more):
             start = time.monotonic()
             try:
-                return subprocess.run(["pdftotext", *(["-l", "1"] if self.brief else []), name, "-"], capture_output=True, timeout=max(self.wait, 0.01), **more)
+                return subprocess.run(["pdftotext", *(["-l", "1"] if self.brief else []), *(["-layout"] if self.wide else []), name, "-"], capture_output=True, timeout=max(self.wait, 0.01), **more)
             finally:
                 self.wait -= time.monotonic() - start
         if path:
-            return decode(run(str(path)).stdout)
+            return shape(decode(run(str(path)).stdout))
         data = f.read()
         out = run("-", input=data)
         if out.returncode:  # not every pdftotext reads from a pipe
@@ -491,7 +620,7 @@ class Reader:
             finally:
                 shutil.rmtree(d, ignore_errors=True)
                 LITTER.discard(d)
-        return decode(out.stdout)
+        return shape(decode(out.stdout))
 
     def part(self, z, name, share=1):
         """One file inside an Office file, as far as we go, or "" when it isn't there."""
@@ -666,8 +795,7 @@ class Reader:
         if kind == "text/calendar":
             body = event(body)
         if kind == "text/html":
-            body = re.sub(r"<!--.*?(?:-->|\Z)", " ", body, flags=re.S)
-            body = untagged(re.sub(r"(?i)<br\b[^<>]*>|</(?:p|div|tr|li|h\d|table|blockquote)>", "\n", body))
+            body = untagged(body)
         return "" if "\0" in body[:4096] else body, []
 
     def attached(self, m):
@@ -723,6 +851,7 @@ def look(path, size=DEPTH, brief=False, say=None):
     """The text of a file as far as we can read it without help, or "" for scans, photos and the like.
     With it: the parts inside that we can't read, and whether there is more than we read. What else a reader should know goes in `say`."""
     path, r, out, n = pathlib.Path(path), Reader(size, brief), [], 0
+    r.wide = say is not None
     try:
         if path.is_file():  # reading a pipe would wait for ever
             with path.open("rb") as f:
@@ -1602,7 +1731,7 @@ def cmd_read(a):
             continue
         say = []
         body, missed, part = look(root / path, say=say)
-        body = "\n".join(x for x in (re.sub(r"[ \t\u00a0]+", " ", x).strip() for x in body.splitlines()) if x)
+        body = "\n".join(x for x in (re.sub(r"[ \t\u00a0]+", " ", x).strip() for x in body.splitlines()) if x).replace(GAP, " ")
         print("\n".join(filter(None, [f"=== {path}", body[:a.limit] or not say and no_text(path)])))
         if len(body) > a.limit:
             print(f"[cut: {len(body) - a.limit:,} of {len(body):,} characters left out; --limit shows more]")

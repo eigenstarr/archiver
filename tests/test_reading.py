@@ -267,6 +267,78 @@ class Tables(Case):
         self.assertIn("[Secret Santa | Pinboard; Maud | x](fine.csv)", self.index())
 
 
+class Rows(Case):
+    """Tables in text: a row is a line, and an empty cell keeps its place, so that a sum stays under its heading."""
+    ROWS = [["Client", "Old rate", "New rate"], ["Acme", "", "845"], ["Bolt", "700", ""], ["", "", "9"], ["", "", ""]]
+    SEEN = "Before\nClient | Old rate | New rate\nAcme | | 845\nBolt | 700\n| | 9\nAfter"
+
+    def word(self, rows):
+        return "<w:tbl><w:tblPr/>" + "".join('<w:tr w:rsidR="1"><w:trPr/>' + "".join(f"<w:tc><w:tcPr/><w:p><w:r><w:t>{c}</w:t></w:r></w:p></w:tc>" for c in r) + "</w:tr>" for r in rows) + "</w:tbl>"
+
+    def docx(self, body, name="a.docx"):
+        return self.read(pack({"word/document.xml": f"<w:p><w:t>Before</w:t></w:p>{body}<w:p><w:t>After</w:t></w:p>"}), name)
+
+    def page(self, rows, cell="td"):
+        return "<p>Before</p><table class=x>\n<tbody>" + "\n".join("<TR>" + "".join(f"<{cell}><p>{c}</p></{cell}>" for c in r) + "</TR>" for r in rows) + "</tbody></table><p>After</p>"
+
+    def test_in_word(self):
+        self.assertEqual(self.docx(self.word(self.ROWS)), self.SEEN)
+
+    def test_in_slides(self):
+        table = "<a:tbl>" + "".join('<a:tr h="1">' + "".join(f"<a:tc><a:txBody><a:p><a:r><a:t>{c}</a:t></a:r></a:p></a:txBody><a:tcPr/></a:tc>" for c in r) + "</a:tr>" for r in self.ROWS) + "</a:tbl>"
+        self.assertEqual(self.read(pack({"ppt/slides/slide1.xml": f"<a:p><a:t>Before</a:t></a:p>{table}<a:p><a:t>After</a:t></a:p>"}), "a.pptx"), self.SEEN)
+
+    def test_in_open_document_text(self):
+        rows = "".join("<table:table-row>" + "".join(f"<table:table-cell><text:p>{c}</text:p></table:table-cell>" if c else "<table:table-cell/>" for c in r) + "</table:table-row>" for r in self.ROWS)
+        self.assertEqual(self.read(pack({"content.xml": f'<text:p>Before</text:p><table:table table:name="T"><table:table-column/>{rows}</table:table><text:p>After</text:p>'}), "a.odt"), self.SEEN)
+
+    def test_in_web_pages_and_mail(self):
+        self.assertEqual(self.read(self.page(self.ROWS).encode(), "a.html"), self.SEEN)
+        self.assertEqual(self.read(self.page(self.ROWS, "th").replace("</th>", "").replace("</TR>", "").encode(), "b.html"), self.SEEN)
+        self.assertTrue(self.read(bytes(mail(None, html=self.page(self.ROWS))), "a.eml").endswith(self.SEEN))
+
+    def test_in_rich_text(self):
+        rows = "".join(r"\trowd\cellx1\cellx2\pard\intbl " + "".join(c + r"\cell " for c in r) + r"\row" for r in self.ROWS).replace("Acme", r"Acme\par Ltd")
+        self.assertEqual(self.read((r"{\rtf1 Before\par " + rows + r"\pard After\par}").encode(), "a.rtf"), self.SEEN.replace("Acme", "Acme Ltd"))
+
+    def test_find_shows_the_row(self):
+        self.docx("<w:p><w:t>terms</w:t></w:p>" * 20 + self.word(self.ROWS))
+        self.assertIn("\n    Acme | | 845\n", self.run_tool("find", "845"))
+
+    def test_merged_cells_keep_the_columns_in_step(self):
+        c = "<w:tc>{}<w:p><w:t>{}</w:t></w:p></w:tc>".format
+        self.assertEqual(self.docx("<w:tbl><w:tr>" + c("", "a") + c("", "b") + c("", "c") + "</w:tr><w:tr>" + c('<w:tcPr><w:gridSpan w:val="2"/></w:tcPr>', "wide") + c("", "1") + "</w:tr>"
+                                   '<w:tr><w:trPr><w:gridBefore w:val="2"/></w:trPr>' + c("", "2") + "</w:tr></w:tbl>"), "Before\na | b | c\nwide | | 1\n| | 2\nAfter")
+        html = b"<table><tr><td>a<td>b<td>c<tr><td colspan=2 rowspan='2'>wide<td>1<tr><td>2<tr><td>x<td>y<td>3</table>"
+        self.assertEqual(self.read(html, "a.html"), "a | b | c\nwide | | 1\n| | 2\nx | y | 3")
+
+    def test_a_table_for_the_layout_stays_text(self):
+        inner = self.page(self.ROWS)
+        out = self.read(f"<table><tr><td>&nbsp;</td><td>{inner}</td><td></td></tr><tr><td></td><td><p>Bye</p><p>Bo</p></td></tr><tr><td> </td></tr></table>".encode(), "a.html")
+        self.assertEqual(out, self.SEEN + "\nBye\nBo")
+        out = self.read(f"<table><tr><td>Menu</td><td>{inner}</td></tr></table>".encode(), "b.html")
+        self.assertEqual(out, "Menu\n" + self.SEEN)
+
+    def test_in_a_pdf(self):
+        t = tool()
+        page = ("     Rates\n\n     Client                    Old rate                New rate\n\n     Acme                                              845\n     Bolt                      700\n     Unit                                              9\n"
+                "     This is a long line of text that runs over the whole width of the page, from left to right.\n")
+        self.assertEqual(t.narrow(page).replace(t.GAP, " "), "Rates\n\nClient    Old rate    New rate\n\nAcme                  845\nBolt      700\nUnit                  9\n"
+                         "This is a long line of text that runs over the whole width of the page, from left to right.\n")
+
+    @unittest.skipUnless(shutil.which("pdftotext"), "needs pdftotext")
+    def test_in_a_real_pdf(self):
+        at = "".join(f"BT /F1 10 Tf {60 + 150 * x} {700 - 20 * y} Td ({c}) Tj ET\n" for y, r in enumerate(self.ROWS) for x, c in enumerate(r) if c)
+        pdf = ("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R"
+               f"/Resources<</Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>>>endobj\n4 0 obj<</Length {len(at)}>>stream\n{at}endstream endobj\ntrailer<</Root 1 0 R>>\n").encode()
+        for name, data in (("a.pdf", pdf), ("a.eml", bytes(mail(files=[("a.pdf", pdf, "application/pdf")])))):
+            out = self.read(data, name).splitlines()
+            head, acme, bolt = (next(x for x in out if w in x) for w in ("Client", "Acme", "Bolt"))
+            self.assertLess(abs(acme.index("845") - head.index("New")), 4, out)
+            self.assertLess(abs(bolt.index("700") - head.index("Old")), 4, out)
+            self.assertLess(len(head), 45)
+
+
 class Limits(Case):
     """Small files made to take all the time or memory there is."""
     SHEET = "xl/worksheets/sheet1.xml"
@@ -432,7 +504,7 @@ class Email(Case):
 
     def test_a_web_page_that_says_more_wins_from_the_plain_version(self):
         out = self.read(self.alternative(("text/plain", "This mail needs an HTML viewer."), ("text/html", "<table><tr><td>Acme</td><td>845</td></tr></table>")), "a.eml")
-        self.assertIn("Acme 845", out)
+        self.assertIn("Acme | 845", out)
         self.assertNotIn("viewer", out)
         self.assertIn("ends in May", self.read(self.alternative(("text/plain", "See the web version"), ("text/html", "<p>The contract with Acme ends in May unless we both sign</p>")), "b.eml"))
 
@@ -448,7 +520,7 @@ class Email(Case):
         out = self.read(bytes(mail(files=files)), "a.eml")
         self.assertIn("Not searchable inside: a.eml (photo.txt, a.zip, b.csv)", out)
         self.assertEqual(out.count("Acme | 845"), 2)
-        self.assertIn("Pell 77", out)
+        self.assertIn("Pell | 77", out)
         self.save("x.txt", b"\x89PNG\0\1"), self.save("y.csv", pack({"x.txt": "y"}))
         self.assertRegex(self.run_tool("find", "zebra"), r"Not searchable, look if it matters: x\.txt, y\.csv")
 
@@ -611,6 +683,28 @@ class RichText(Case):
         self.save("a.rtf", (start + body).encode()), self.run_tool("init")
         self.assertIn("[Lease for Unit 4 – Müller; Rent €900 paid; ŁódŸ? {x} y;", self.index())
         self.assertEqual(self.read(self.root.joinpath("a.rtf").read_bytes(), "a.rtf"), "Lease for Unit 4 – Müller\nRent €900 paid\nŁódŸ? {x} y\nAcme | 845\n😀")
+
+
+    def test_what_other_programs_write(self):
+        out = self.read(rb"{\rtf1 G\'fcltig {\deleted old 700}{\revised\revdttm-2074015744 new} 845\par\trowd\intbl a\cell{\intbl\itap2 x\nestcell 845\nestcell{\nestrow}}\cell\row}" + b"\0", "a.rtf")
+        self.assertIn("Gültig new 845\n", out)
+        self.assertNotIn("700", out)
+        self.assertRegex(out, r"x \| 845")
+        self.assertEqual(self.read(b"rate 845\n" + b"more words " * 20 + b"\0", "b.txt").split("\n")[0], "rate 845")
+
+
+class WebPages(Case):
+    def test_lines_and_comments(self):
+        self.assertEqual(self.read(b"<title>Terms</title><!-- 5 > 3 left out --><h1>Rates</h1><p>One<br>two</p><ul><li>a < b and 5 > 3</li><li>x</li></ul>", "a.html"), "Terms\nRates\nOne\ntwo\na < b and 5 > 3\nx")
+
+    def test_the_alphabet_it_names(self):
+        self.assertEqual(self.read('<meta charset="iso-8859-2"><p>Zażółć</p>'.encode("iso-8859-2"), "a.html"), "Zażółć")
+        self.assertEqual(self.read('<meta http-equiv="Content-Type" content="text/html; charset=windows-1251"><p>Договор</p>'.encode("cp1251"), "b.htm"), "Договор")
+        self.assertEqual(self.read('<meta charset="iso-8859-2"><p>Zażółć</p>'.encode(), "c.html"), "Zażółć")
+
+    def test_what_stands_side_by_side_is_not_glued_together(self):
+        out = self.read(b"<p>845<sup>1</sup> $19<sup>99</sup> 1<sup>st</sup> <a>Home</a><a>Rates</a> <span>Rate</span><span>845</span> 8<span>45</span></p>", "a.html")
+        self.assertEqual(out, "845 1 $19 99 1st Home Rates Rate 845 845")
 
 
 class OldFormats(Case):
