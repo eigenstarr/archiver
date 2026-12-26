@@ -666,8 +666,8 @@ def umask():
     return mask
 
 
-def fingerprint(s):
-    return hashlib.sha256(s.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+def fingerprint(s):  # Windows, and git on Windows, may change the line endings
+    return hashlib.sha256(s.replace("\r\n", "\n").encode("utf-8", "surrogateescape")).hexdigest()[:16]
 
 
 LEFTOVER = re.compile(r"\.(index|AGENTS)\.md\.\d+\.tmp")

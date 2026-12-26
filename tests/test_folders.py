@@ -23,7 +23,7 @@ class Case(unittest.TestCase):
     def put(self, path, text="hello"):
         f = self.root / path
         f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_text(text, "utf-8")
+        f.write_bytes(text.encode("utf-8"))  # the same bytes on every system
         return f
 
     def run_tool(self, *args, stdin="", ok=True, cwd=None, **env):

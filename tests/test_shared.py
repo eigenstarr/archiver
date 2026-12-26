@@ -165,6 +165,15 @@ class TwoComputers(Case):
         self.run_tool("update")
         self.assertIn("ended, do not use", self.index())
 
+    def test_an_old_index_whose_line_endings_were_changed_on_the_way(self):  # Windows, and git on Windows, do this
+        self.put("a.txt", "lease"), self.run_tool("init"), self.run_tool("describe", "a.txt", "Lease", "in force")
+        f = self.root / "index.md"
+        old, day = f.read_bytes(), f.stat().st_mtime_ns
+        self.run_tool("describe", "a.txt", "Lease", "ended")
+        f.write_bytes(old.replace(b"\n", b"\r\n")), os.utime(f, ns=(day, day))
+        self.run_tool("update")
+        self.assertIn("ended", self.index())
+
     def test_an_index_that_arrives_before_its_file(self):
         self.put("a.txt"), self.run_tool("init")
         f = self.root / "index.md"

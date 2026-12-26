@@ -113,10 +113,11 @@ class BadFiles(Case):
             d[60:80] = b"\xff" * 20
             f.write(d)
         os.mkfifo(self.root / "pipe")
-        os.close(os.open(os.fsencode(self.root) + b"/caf\xe9.txt", os.O_CREAT | os.O_WRONLY))
+        if sys.platform != "darwin":  # a Mac refuses such a name
+            os.close(os.open(os.fsencode(self.root) + b"/caf\xe9.txt", os.O_CREAT | os.O_WRONLY))
         self.run_tool("init"), self.run_tool("update")
         self.assertIn("[fine](good.txt)", self.index())
-        self.assertIn("(caf%E9.txt)", self.index())
+        self.assertEqual("(caf%E9.txt)" in self.index(), sys.platform != "darwin")
 
     @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can read everything")
     def test_unreadable_files_are_named(self):
