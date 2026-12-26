@@ -8,7 +8,7 @@ Archiver is a Claude Code plugin that puts a list in every folder: what each fil
 
 ## What you get
 
-You ask Claude to map a folder. A script lists every file by its first words, at no cost, and Claude reads only the confusing ones. Each folder then holds an `index.md` like this one, from an accountant's client folder:
+You ask Claude to map a folder. A script lists every file by its first words, at no cost, and Claude reads only the confusing ones. Each folder then holds an `index.md` like this one, from an invented accountant's client folder:
 
 ```markdown
 # Files
