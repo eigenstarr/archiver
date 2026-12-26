@@ -1,0 +1,106 @@
+"""What makes the plugin and each of its skills installable, in Claude Code and elsewhere."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+from test_folders import TOOL, Case
+
+REPO = TOOL.parent.parent
+SKILLS = sorted(p.parent for p in (REPO / "skills").glob("*/SKILL.md"))
+HOW = '`folders` below is `python3 "${CLAUDE_SKILL_DIR}/scripts/folders.py"` (`python` on Windows). If that path still shows a `$`, use the folder this file is in.'
+
+
+def front(skill):
+    """The 'key: value' lines at the top of a SKILL.md."""
+    return dict(re.findall(r"(?m)^([\w-]+): (.+)$", (skill / "SKILL.md").read_text("utf-8").split("---\n")[1]))
+
+
+class Copies(Case):
+    """Installers copy one skill's folder at a time, so each skill carries its own script."""
+
+    def test_every_skill_has_the_same_script(self):
+        self.assertEqual(len(SKILLS), 5)
+        for s in SKILLS:
+            with self.subTest(s.name):
+                self.assertEqual((s / "scripts/folders.py").read_bytes(), TOOL.read_bytes(), "Run: python3 scripts/sync.py")
+
+    def test_a_skill_copied_alone_works(self):
+        self.put("lease.txt", "LEASE\nThe rent is due monthly.\n")
+        for s in SKILLS:
+            with self.subTest(s.name):
+                alone = self.root / "x.bundle" / "my skills" / s.name  # a sealed folder, so that it is not indexed itself
+                shutil.copytree(s, alone)
+                for args, want in ((["init"], "Indexed 1 file"), (["find", "rent"], "lease.txt"), (["undo"], "Removed")):
+                    r = subprocess.run([sys.executable, str(alone / "scripts/folders.py"), *args], cwd=self.root, capture_output=True, text=True, encoding="utf-8")
+                    self.assertIn(want, r.stdout, r.stderr)
+
+    def sync(self, *args):
+        return subprocess.run([sys.executable, str(self.root / "scripts/sync.py"), *args], capture_output=True, text=True, encoding="utf-8")
+
+    def test_sync_finds_and_mends_a_copy_that_differs(self):
+        self.put("skills/a/SKILL.md"), self.put("skills/b/SKILL.md"), self.put("scripts/folders.py", "new")
+        shutil.copy(REPO / "scripts/sync.py", self.root / "scripts")
+        self.put("skills/a/scripts/folders.py", "old")
+        before = self.snapshot()
+        r = self.sync("--check")
+        self.assertEqual(r.returncode, 1)
+        for want in ("skills/a/scripts/folders.py", "skills/b/scripts/folders.py", "python3 scripts/sync.py"):
+            self.assertIn(want, r.stdout + r.stderr)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.sync().returncode, 0)
+        self.assertEqual({(self.root / f"skills/{s}/scripts/folders.py").read_text() for s in "ab"}, {"new"})
+        self.assertEqual(self.sync("--check").returncode, 0)
+
+
+class Skills(Case):
+    def test_the_header_follows_the_agent_skills_rules(self):
+        for s in SKILLS:
+            with self.subTest(s.name):
+                f = front(s)
+                self.assertEqual(f["name"], s.name)
+                self.assertRegex(f["name"], r"\A(?=.{1,64}\Z)[a-z0-9]+(-[a-z0-9]+)*\Z")
+                self.assertTrue(1 <= len(f["description"]) <= 1024)
+                self.assertTrue(1 <= len(f["compatibility"]) <= 500)
+                self.assertLessEqual(set(f), {"name", "description", "compatibility"})
+                for v in f.values():
+                    self.assertNotRegex(v, r": | #|^[\"'\[{&*!|>%@`]", "YAML would read this differently")
+
+    def test_each_says_how_to_run_the_script_before_using_it(self):
+        for s in SKILLS:
+            with self.subTest(s.name):
+                body = (s / "SKILL.md").read_text("utf-8").split("---\n", 2)[2]
+                self.assertEqual(body.count(HOW), 1)
+                self.assertNotIn("folders ", body.split(HOW)[0].replace("# Refresh", ""))
+
+    def test_nothing_but_the_skill_is_installed_with_it(self):
+        for s in SKILLS:
+            self.assertEqual(sorted(p.name for p in s.iterdir()), ["SKILL.md", "scripts"], s.name)
+
+
+class Plugin(Case):
+    def test_no_bin_folder(self):
+        self.assertFalse((REPO / "bin").exists(), "claude.ai and Cowork refuse a plugin that has one")
+
+    def test_the_json_files_parse_and_the_versions_agree(self):
+        manifest = json.loads((REPO / ".claude-plugin/plugin.json").read_text("utf-8"))
+        market = json.loads((REPO / ".claude-plugin/marketplace.json").read_text("utf-8"))
+        json.loads((REPO / "hooks/hooks.json").read_text("utf-8"))
+        self.assertEqual([p["name"] for p in market["plugins"]], [manifest["name"]])
+        self.assertEqual(re.search(r"(?m)^## (\d+\.\d+\.\d+)\b", (REPO / "CHANGELOG.md").read_text("utf-8"))[1], manifest["version"])
+
+    def test_the_icon_is_a_square_png(self):
+        data = (REPO / ".claude-plugin/icon.png").read_bytes()
+        self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+        self.assertEqual((int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")), (512, 512))
+
+    def test_each_skill_test_belongs_to_a_skill_and_finds_the_repository(self):
+        cases = sorted(p.parent for p in (REPO / "evals").glob("*/*/prompt.md"))
+        self.assertEqual(len(cases), 5)
+        for c in cases:
+            with self.subTest(c.name):
+                self.assertIn(c.parent.name, [s.name for s in SKILLS])
+                up = re.search(r'cd "\$\(dirname "\$0"\)/([./]+)"', (c / "place-files.sh").read_text("utf-8"))[1]
+                self.assertTrue(os.path.samefile(c / up, REPO))

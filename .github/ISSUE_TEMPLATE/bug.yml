@@ -1,0 +1,28 @@
+name: Something went wrong
+description: An error, a file that was not read, or an index that is wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Did it change, move or delete one of your files? Say so in the first line. That comes before everything else.
+        Please leave out private names and text. For a security problem, see [SECURITY](https://github.com/eigenstarr/archiver/blob/main/SECURITY.md) instead.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we make it happen?
+      description: The words you typed or the command you ran, and what it printed.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Which version of Archiver, which agent, which computer?
+      placeholder: Archiver 0.2.0, Claude Code, Windows 11
+    validations:
+      required: true

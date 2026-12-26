@@ -1,0 +1,33 @@
+name: A folder that breaks it
+description: A kind of mess we haven't seen, or a question it gets wrong. The most useful thing you can send.
+body:
+  - type: markdown
+    attributes:
+      value: Please invent the names and numbers. Never post real documents.
+  - type: textarea
+    id: folder
+    attributes:
+      label: What is in the folder?
+      description: Roughly how many files, which types, and how they are named. A few invented file names help a lot.
+      placeholder: |
+        About 300 files, mostly PDF and Excel. Three versions of each lease:
+        lease_new.pdf, lease_new(2).pdf, Copy of lease FINAL.pdf
+    validations:
+      required: true
+  - type: textarea
+    id: asked
+    attributes:
+      label: What did you ask, and what came back?
+      placeholder: I asked when the lease ends. It answered from the old lease.
+    validations:
+      required: true
+  - type: textarea
+    id: right
+    attributes:
+      label: What is the right answer, and where is it?
+      placeholder: The end date is in a letter called scan_0031.pdf in another folder.
+  - type: input
+    id: agent
+    attributes:
+      label: Which agent and which computer?
+      placeholder: Claude Code on a Mac

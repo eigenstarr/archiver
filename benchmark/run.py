@@ -8,8 +8,10 @@
 Needs the `claude` command. These are real, billed model runs.
 """
 import argparse
+import atexit
 import collections
 import concurrent.futures as cf
+import functools
 import json
 import os
 import pathlib
@@ -30,15 +32,43 @@ PROMPT = """{q}
 The files are in the current folder. Today is {today}. Finish with one line that starts with "ANSWER:" and holds only the short answer, or "ANSWER: NOT FOUND" if the files don't say."""
 
 
-def agent(prompt, cwd, model, plugin, today, timeout=900):
-    """One headless session. Returns what it said and what it used."""
+PRIVATE = os.environ.get("PRIVATE_TMP") == "1"
+COPIES = "/var/tmp" if PRIVATE else None  # where the copies of the folder go
+# Agents leave notes and scripts in /tmp, where a later session could find them, and the answers are in this repository.
+# So a session gets an empty /tmp of its own, and sees nothing where the repository is. Linux, as root.
+HIDE = REPO if pathlib.Path.home().is_relative_to(REPO.parent) else REPO.parent
+OWN = pathlib.Path.home() / ".claude/projects"  # transcripts of our own sessions, which may talk about the answers
+ALONE = ["unshare", "--mount", "sh", "-c", f'mount -t tmpfs tmpfs /tmp && mount -t tmpfs tmpfs "{HIDE}" && if [ -d "{OWN}" ]; then mount -t tmpfs tmpfs "{OWN}"; fi && exec "$@"', "sh"]
+
+
+@functools.cache
+def plugin_copy():
+    """The plugin as somebody installs it, without this folder, which holds the questions and their answers."""
+    out = pathlib.Path(tempfile.mkdtemp(prefix="plugin-", dir=COPIES))
+    atexit.register(shutil.rmtree, out, True)
+    for d in (".claude-plugin", "hooks", "scripts", "skills"):
+        shutil.copytree(REPO / d, out / d, ignore=shutil.ignore_patterns("__pycache__"))
+    return out
+
+
+def commit():
+    p = subprocess.run(["git", "describe", "--always", "--dirty", "--exclude=*"], cwd=REPO, capture_output=True, text=True)
+    return p.stdout.strip() or None
+
+
+def agent(prompt, cwd, model, plugin, today, timeout=900, extra=(), env=()):
+    """One headless session. Returns what it said and what it used. extra and env are for a rival's own set-up."""
     cmd = ["claude", "-p", prompt, *(["--model", model] if model else []), "--setting-sources", "project", "--strict-mcp-config", "--tools", TOOLS,
            "--allowedTools", TOOLS, "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
     if plugin:
-        cmd += ["--plugin-dir", str(REPO)]
+        cmd += ["--plugin-dir", str(plugin_copy())]
+    cmd += extra
+    env = {**os.environ, "FOLDERS_TODAY": today, **dict(env)}
+    if PRIVATE:
+        cmd, env["TMPDIR"] = ALONE + cmd, "/tmp"
     t = time.time()
-    p = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, env={**os.environ, "FOLDERS_TODAY": today})
-    context, tools, skills, steps, final, msgs = 0, collections.Counter(), [], [], None, {}
+    p = subprocess.run(cmd, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, env=env)
+    context, tools, skills, steps, final, msgs, servers = 0, collections.Counter(), [], [], None, {}, {}
     for line in p.stdout.splitlines():
         try:
             d = json.loads(line)
@@ -51,15 +81,18 @@ def agent(prompt, cwd, model, plugin, today, timeout=900):
             for c in d["message"]["content"]:
                 if c["type"] == "tool_use":
                     tools[c["name"]] += 1
-                    steps.append(f"{c['name']}: " + str(c["input"].get("command") or c["input"].get("file_path") or c["input"].get("pattern") or c["input"].get("skill") or "")[:300])
+                    at = f" in {c['input']['path']}" if c["name"] in ("Grep", "Glob") and c["input"].get("path") else ""
+                    steps.append(f"{c['name']}: " + str(c["input"].get("command") or c["input"].get("file_path") or c["input"].get("pattern") or c["input"].get("skill") or c["input"].get("query") or "") + at)
                     if c["name"] == "Skill":
                         skills.append(c["input"].get("skill"))
+        elif d.get("subtype") == "init" and d.get("mcp_servers"):
+            servers = {"servers": {m["name"]: m["status"] for m in d["mcp_servers"]}}
         elif d.get("type") == "result":
             final = d
     if not final or final.get("is_error"):
         raise RuntimeError((p.stderr or p.stdout)[-400:])
     return dict(text=final.get("result") or "", context=context, output=final["usage"]["output_tokens"], cost=final["total_cost_usd"],
-                turns=final["num_turns"], seconds=round(time.time() - t, 1), tools=dict(tools), skills=skills, steps=steps)
+                turns=final["num_turns"], seconds=round(time.time() - t, 1), tools=dict(tools), skills=skills, steps=steps, **servers)
 
 
 def short(text):
@@ -69,19 +102,28 @@ def short(text):
 
 def one(job, a, key):
     name, folder, plugin, q, rep = job
-    with tempfile.TemporaryDirectory(prefix="run-") as tmp:
-        work = pathlib.Path(tmp) / "Company"
-        shutil.copytree(folder, work)  # copy2 keeps modification times
-        for attempt in range(3):
+    failed = []  # tries that ended in an error, such as an overloaded service. They stay in the row
+    while len(failed) < 3:
+        with tempfile.TemporaryDirectory(prefix="run-", dir=COPIES) as tmp:
+            work = pathlib.Path(tmp) / "Company"
+            shutil.copytree(folder, work)  # copy2 keeps modification times
             try:
                 r = agent(PROMPT.format(q=q["question"], today=a.today), work, a.model, plugin, a.date)
-                break
             except (RuntimeError, subprocess.TimeoutExpired) as e:
-                if attempt == 2:
-                    return dict(version=name, id=q["id"], rep=rep, error=str(e)[:300])
+                failed.append(str(e)[-300:])
                 time.sleep(20)
-    ans = short(r["text"])
-    return dict(version=name, id=q["id"], rep=rep, model=a.model, answer=ans, right=right(key[str(q["id"])], ans), **r)
+                continue
+        ans = short(r["text"])
+        return dict(version=name, id=q["id"], rep=rep, model=a.model, answer=ans, right=right(key[str(q["id"])], ans), **r, **({"failed": failed} if failed else {}))
+    return dict(version=name, id=q["id"], rep=rep, error=failed[-1], failed=failed)
+
+
+def keep_failed(out, rows):
+    """Failed runs are asked again, but don't disappear."""
+    bad = [r for r in rows if "error" in r]
+    if bad:
+        with out.with_suffix(".failed.jsonl").open("a") as f:
+            f.writelines(json.dumps(r) + "\n" for r in bad)
 
 
 def table(rows, idle):
@@ -106,6 +148,7 @@ def main():
     qs, key = json.load(open(a.questions)), json.load(open(a.key))
     out = pathlib.Path(a.out)
     rows = [json.loads(x) for x in out.read_text().splitlines()] if out.exists() else []
+    keep_failed(out, rows)
     rows = [r for r in rows if "error" not in r]
     done = {(r["version"], r["id"], r["rep"]) for r in rows}
     jobs = []
@@ -114,12 +157,13 @@ def main():
         plugin = folder.endswith("+plugin")
         jobs += [(name, folder.removesuffix("+plugin"), plugin, q, rep) for q in qs for rep in range(a.reps) if (name, q["id"], rep) not in done]
     random.Random(1).shuffle(jobs)  # so no version always runs first
-    with tempfile.TemporaryDirectory() as empty:
+    with tempfile.TemporaryDirectory(dir=COPIES) as empty:
         i = agent("Reply with just the word done.", empty, a.model, False, a.date)
-    idle = i["context"] + i["output"]
+    idle, made = i["context"] + i["output"], commit()
     with cf.ThreadPoolExecutor(a.jobs) as pool, out.open("w") as f:
         f.writelines(json.dumps(r) + "\n" for r in rows)
         for n, r in enumerate(pool.map(lambda j: one(j, a, key), jobs), 1):
+            r |= {"idle": idle, "commit": made}
             rows.append(r)
             f.write(json.dumps(r) + "\n"), f.flush()
             print(f"{n}/{len(jobs)} {r['version']} q{r['id']} {'ERROR ' + r['error'] if 'error' in r else ('right' if r['right'] else 'WRONG: ' + r['answer'])}", file=sys.stderr)

@@ -1,5 +1,6 @@
 {
   "name": "archiver",
+  "description": "Skills that help AI agents find things in ordinary folders of documents.",
   "owner": { "name": "Archiver contributors" },
   "plugins": [
     { "name": "archiver", "source": "./", "description": "An index in every folder, so agents find files without reading them all." }

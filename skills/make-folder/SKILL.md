@@ -1,9 +1,12 @@
 ---
 name: make-folder
 description: Create a folder, or a small folder structure, with an index and a stated purpose, matching how the rest is organized. Use this whenever someone wants a new folder, a place for a new client, project, year or topic, asks how to organize new material, or when a file you are making has no fitting home.
+compatibility: Python 3.11+. pdftotext (Poppler) to read PDFs.
 ---
 
 # Make a folder
+
+`folders` below is `python3 "${CLAUDE_SKILL_DIR}/scripts/folders.py"` (`python` on Windows). If that path still shows a `$`, use the folder this file is in.
 
 Every folder is one more place to look, for people and for agents. A good one has an obvious purpose and enough in it to be worth opening.
 

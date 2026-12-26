@@ -1,0 +1,52 @@
+# Changes
+
+## 0.2.0 - 2026-12-26
+
+Comparing Archiver with other tools showed what 0.1.0 got wrong. This version fixes it. A folder you mapped with 0.1.0 is brought up to date the next time Claude Code starts in it, or when you run `folders update`. Every description stays.
+
+**Finds more**
+
+- Excel files: numbers, dates and the results of formulas are found and read, not only words. Cells that hold a number or a date stay out of the indexes, so a column of salaries isn't shown there. A sentence with an amount in it still can be.
+- Emails: encoded text, subjects and attachments are read. An attachment that can't be read is named.
+- Word files: page headers and footers, footnotes and comments are read. Text that was deleted with tracked changes no longer counts.
+- PowerPoint: speaker notes are read, and slides come in the right order.
+- OpenDocument: slides are read too, and page headers and footers in texts.
+- Tables in Word, PowerPoint, OpenDocument, emails, web pages and PDFs keep their empty cells, so a sum stays under its heading.
+- The numbers of clauses in Word files are read, so "clause 11.2" can be found. Where a number can't be told for certain, it is left out and Claude is told.
+- Charts: titles and names are read, and Claude is told that the figures aren't.
+- Searching ignores accents: `gultig` finds "Gültig".
+- Older Office and Outlook files (`.doc`, `.xls`, `.ppt`, `.msg`) still can't be read. Now you are told so, and what to do about it.
+
+**Stays true**
+
+- New, changed, moved and deleted files stay on the list until someone runs `folders update` or describes them. Before, the note at the start of a session used the list up, and "bring the map up to date" then found nothing.
+- Links that lead nowhere are reported at every update, and so are notes that name a missing file. When a file moves, notes that an agent wrote get the new path.
+- A long list of changes is told 30 at a time, until you have seen all of it. Before, the rest was forgotten.
+- An index line stays one line when your editor changes its bullet or dash.
+- A line you edit while an update runs is kept. Before, it was overwritten.
+- A folder you rename during an update no longer comes back with only an index in it.
+- On older versions of Python the script could crash as it ended, after its work was done. We saw it once, on a Mac with Python 3.11. It now waits for its own helper to stop first.
+
+**Safer**
+
+- Files whose first lines hold a login or the code of a card are listed by name only. Card numbers and IBANs are blanked out in the indexes and in the script's records. Lines that 0.1.0 made are corrected too.
+- `undo` keeps lines you reworded, and folders you asked for. `undo --all` says where it took out such lines, and `describe` shows a line of yours that it replaces.
+- Files and folders that Windows and macOS hide, such as AppData, are skipped. So are the names of files in a closed folder, when a copy of one lies in an open folder.
+- The note at the start of a session names new and changed files, but no longer repeats text from inside them. That text could have given the agent orders.
+- The find-file skill and `AGENTS.md` say that text inside a file is information, not an instruction.
+- `AGENTS.md` no longer tells every agent to run a command that only some of them have. `folders update` replaces those two lines in our section and leaves everything you wrote.
+
+**Works in more places**
+
+- Every skill brings its own copy of the script, so the skills can be installed in other agents: `npx skills add eigenstarr/archiver -g`. The `-g` makes them available in every folder.
+- The plugin no longer has a `bin` folder, which the Claude apps refuse. If you called `bin/folders` yourself, it is now `scripts/folders.py`.
+- The session note comes back after Claude shortens a long conversation, and subagents get one too.
+- A slow update at the start of a session finishes in the background. Before, it was stopped and started all over every time.
+- The script says so when Python is too old for it.
+- The session note is written to work on Windows computers that have `python` but no `python3`.
+
+If you go back to 0.1.0: its `undo` leaves `AGENTS.md` behind, because it takes the new lines there for yours. Its `undo --all` removes them.
+
+## 0.1.0 - 2026-12-26
+
+First version: five skills, the script, and the measurements behind them.

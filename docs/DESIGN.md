@@ -8,7 +8,7 @@ Written on 25 December 2026, before the tool was built. It is kept as the record
 - **It is a set of skills.** `make-file`, `make-folder`, `map-folder`, `find-file` and `refresh-map` teach the agent. The script does the part that needs no judgment.
 - **`folders find` and `folders read` were added after the first test round.** Agents kept opening Word and PDF files one at a time, because a text search can't see inside them.
 - **The script does read file contents**, to give each file a line from its first words. It still never uses AI or the network.
-- **The bar was met.** At least 20% fewer tokens: 48%. No more wrong answers: none with the larger model, fewer with the smaller one. Paid back within 50 questions: about 13.
+- **The bar was met with the larger model, by a map that is kept up to date.** At least 20% fewer tokens: 51% and 37% in the two test folders. No more wrong answers: one in 60, the same as without a map. Paid back within 50 questions: after 14 and 26. With the smaller model it takes hundreds of questions, so there the bar was not met.
 - **Maps that copy facts were not tested against maps that point to them.** That choice still rests on judgment.
 
 Lines marked **(call)** were decided by Claude, not by the project owner, and can be changed.
