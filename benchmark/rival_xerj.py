@@ -39,7 +39,7 @@ import tempfile
 import threading
 import time
 
-from run import COPIES, PROMPT, agent, keep_failed, right, short, table
+from run import COPIES, PROMPT, agent, commit, keep_failed, right, short, table
 
 PREFIX = "company"
 NOTE = f'The documents in this folder are indexed with xerj under the prefix `{PREFIX}`. To find something in them, use the MCP tool `xerj_search` with prefix "{PREFIX}" first, before listing files or using grep.'
@@ -161,12 +161,12 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the servers are stopped then too
     with tempfile.TemporaryDirectory(dir=COPIES) as empty:
         i = agent("Reply with just the word done.", empty, a.model, False, a.date)
-    idle = i["context"] + i["output"]
+    idle, made = i["context"] + i["output"], commit()
     with cf.ThreadPoolExecutor(a.jobs) as pool, out.open("w") as f:
         f.writelines(json.dumps(r) + "\n" for r in rows)
         try:
             for n, r in enumerate(pool.map(lambda j: one(j, a, key, ports), jobs), 1):
-                r["idle"] = idle
+                r |= {"idle": idle, "commit": made}
                 rows.append(r)
                 f.write(json.dumps(r) + "\n"), f.flush()
                 print(f"{n}/{len(jobs)} xerj q{r['id']} {'ERROR ' + r['error'] if 'error' in r else ('right' if r['right'] else 'WRONG: ' + r['answer'])}", file=sys.stderr)
