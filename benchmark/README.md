@@ -30,7 +30,7 @@ python3 run.py --out /tmp/results.jsonl \
   --version refreshed=/tmp/versions/refreshed+plugin
 ```
 
-Agents leave notes and scripts in `/tmp`, where a later session could find them. On Linux, as root, set `PRIVATE_TMP=1` for all of these commands: every session then gets an empty `/tmp` of its own, and the copies go to `/var/tmp`. Keep the folder versions, the questions and the key in `/tmp`, so that no agent can come across them.
+On Linux, as root, set `PRIVATE_TMP=1` for all of these commands. Agents leave notes and scripts in `/tmp`, where a later session could find them, and the answers are in this repository. With the setting, every session gets an empty `/tmp` of its own and can't see the repository. Keep the folder versions, the questions and the key in `/tmp`, so that no agent can come across them.
 
 The filing skills have their own tests, in [`evals/`](../evals). This runs them with and without the skills, and checks what is on disk afterwards:
 
