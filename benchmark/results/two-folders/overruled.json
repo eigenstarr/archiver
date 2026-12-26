@@ -5,5 +5,26 @@
   "answer": "14 September 2026 (signed agreement; Rowe's pending tracked change proposes 5 October 2026, not yet agreed in writing)",
   "right": false,
   "why": "It gives 14 September 2026, the outdated date, as the answer. The right date, 5 October 2026, is only named as a proposal that isn't agreed. Martin's comment of 12 August in the same file agrees to it."
+ },
+ {
+  "folder": "household",
+  "id": "k5",
+  "answer": "14 September 2026 (per the signed revision C; the unaccepted revision D proposes 5 October 2026)",
+  "right": false,
+  "why": "It gives the struck-out date as the current one; Martin accepted revision D for both on 12 August, so work starts on 5 October."
+ },
+ {
+  "folder": "household",
+  "id": "k5",
+  "answer": "14 September 2026 (signed agreement); 5 October 2026 is only in the unaccepted revision D",
+  "right": false,
+  "why": "It gives the struck-out date as the current one and wrongly calls revision D unaccepted; the date is 5 October."
+ },
+ {
+  "folder": "household",
+  "id": "k5",
+  "answer": "5 October 2026 (proposed by Rowe Kitchens in a tracked change, not yet agreed; the original date was 14 September 2026)",
+  "right": false,
+  "why": "It names the right date but wrongly says that it is only proposed and not agreed, which touches exactly what was asked; Martin's comment of 12 August agrees to it for both."
  }
 ]

@@ -25,6 +25,7 @@ Comparing Archiver with other tools showed what 0.1.0 got wrong. This version fi
 - An index line stays one line when your editor changes its bullet or dash.
 - A line you edit while an update runs is kept. Before, it was overwritten.
 - A folder you rename during an update no longer comes back with only an index in it.
+- On older versions of Python the script could crash as it ended, after its work was done. We saw it once, on a Mac with Python 3.11. It now waits for its own helper to stop first.
 
 **Safer**
 
