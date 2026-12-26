@@ -336,6 +336,18 @@ class NothingIsLost(Case):
             list(pool.map(lambda i: self.run_tool("describe", f"f{i}.txt", f"Title {i}"), range(12)))
         self.assertEqual(self.index().count("[Title "), 12)
 
+    def test_records_with_something_odd_deep_inside_count_as_damaged(self):
+        self.put("a.txt"), self.put("s/b.txt"), self.run_tool("init"), self.run_tool("describe", "a.txt", "Contract", "in force")
+        f = self.root / ".archiver/state.json.gz"
+        good = gzip.decompress(f.read_bytes())
+        for odd in ({"files": {"a.txt": "text"}}, {"folders": {"s/": 7}}, {"indexes": {"": 7}}, {"indexes": {"": [7]}}, {"gone": {"x": {"hash": 7}}}, {"files": {"a.txt": {"hash": "x", "head": 7}}}, {"files": {"a.txt": {"hash": "x", "head": [7]}}},
+                    {"files": {"a.txt": {"hash": "x", "title": ["x"]}}}, {"files": {"a.txt": {"hash": "x", "stamp": ["a", "b", "c"]}}}, {"made": [7]}, {"listed": [None]}, {"ran": "x"}, []):
+            with self.subTest(odd):
+                f.write_bytes(gzip.compress(json.dumps({**json.loads(good), **odd} if odd else odd).encode()))
+                self.assertIn("The records were damaged", self.run_tool("update"))
+                self.assertIn("* [Contract](a.txt) - in force", self.index())
+                self.assertIn("Up to date", self.run_tool("update"))
+
     def test_broken_or_missing_records_are_rebuilt_from_the_indexes(self):
         self.put("a.txt", "text"), self.put("b.txt", "other"), self.run_tool("init"), self.run_tool("describe", "a.txt", "Contract", "in force")
         with self.subTest("broken"):

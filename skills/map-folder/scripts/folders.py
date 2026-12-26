@@ -604,6 +604,18 @@ def split_index(body, known=lambda line: False):
     return theirs.strip("\n") + ("\n\n" if theirs.strip() and extra else "") + extra, lines
 
 
+def sound(data):
+    """Whether everything inside the records is of the right kind."""
+    def all_(kind, values):
+        return all(isinstance(v, kind) for v in values)
+    entries = [e for t in ("files", "gone") for e in data.get(t, {}).values()]
+    prints = data.get("indexes", {}).values()
+    return (all_(dict, entries) and all_(list, prints) and all_(int, [data.get("ran", 0)])
+            and all_(str, [*data.get("folders", {}).values(), *data.get("made", []), *data.get("listed", []), *itertools.chain(*prints)])
+            and all(isinstance(e.get("hash"), str) and all_((str, type(None)), map(e.get, ("title", "note", "at", "by", "shown", "private"))) and all_(list, [e.get("head", []), e.get("stamp", [])])
+                    and all_(str, e.get("head", [])) and all_(int, [*e.get("stamp", []), e.get("waiting") or 0]) for e in entries))
+
+
 class Folder:
     def __init__(self, root, writing=False):
         self.root = root
@@ -619,9 +631,7 @@ class Folder:
                 sys.exit(f"Can't read the records in {root / HOME}: {e.strerror}. If part of this folder is closed to other people, only the person who set it up can run this.")
             try:
                 data = json.loads(gzip.decompress(raw))
-                if any(not isinstance(data.get(k, v), type(v)) for k, v in self.state.items()):
-                    raise ValueError
-                if any("hash" not in e for t in ("files", "gone") for e in data.get(t, {}).values()):
+                if any(not isinstance(data.get(k, v), type(v)) for k, v in self.state.items()) or not sound(data):
                     raise ValueError
                 self.state.update(data)
                 self.fresh = False
