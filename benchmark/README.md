@@ -30,6 +30,8 @@ python3 run.py --out /tmp/results.jsonl \
   --version refreshed=/tmp/versions/refreshed+plugin
 ```
 
+Agents leave notes and scripts in `/tmp`, where a later session could find them. On Linux, as root, set `PRIVATE_TMP=1` for all of these commands: every session then gets an empty `/tmp` of its own, and the copies go to `/var/tmp`. Keep the folder versions outside `/tmp` too.
+
 The filing skills have their own tests, in the format of Claude's skill-creator:
 
 ```bash

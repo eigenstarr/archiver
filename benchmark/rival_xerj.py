@@ -39,7 +39,7 @@ import tempfile
 import threading
 import time
 
-from run import PROMPT, agent, right, short, table
+from run import COPIES, PROMPT, agent, right, short, table
 
 PREFIX = "company"
 NOTE = f'The documents in this folder are indexed with xerj under the prefix `{PREFIX}`. To find something in them, use the MCP tool `xerj_search` with prefix "{PREFIX}" first, before listing files or using grep.'
@@ -144,7 +144,7 @@ def main():
     ap.add_argument("--today", default="20 August 2026"), ap.add_argument("--date", default="2026-08-20")
     a = ap.parse_args()
     a.xerj, a.plugin = os.path.abspath(shutil.which(a.xerj) or sys.exit(f"no such program: {a.xerj}")), str(pathlib.Path(a.plugin).resolve())
-    a.runs = os.path.abspath(a.runs or tempfile.gettempdir())
+    a.runs = os.path.abspath(a.runs or COPIES or tempfile.gettempdir())
     qs, key = json.load(open(a.questions)), json.load(open(a.key))
     out = pathlib.Path(a.out)
     rows = [json.loads(x) for x in out.read_text().splitlines()] if out.exists() else []
@@ -156,7 +156,7 @@ def main():
     for n in range(a.jobs):
         ports.put(a.port + 10 * n)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the servers are stopped then too
-    with tempfile.TemporaryDirectory() as empty:
+    with tempfile.TemporaryDirectory(dir=COPIES) as empty:
         i = agent("Reply with just the word done.", empty, a.model, False, a.date)
     idle = i["context"] + i["output"]
     with cf.ThreadPoolExecutor(a.jobs) as pool, out.open("w") as f:
