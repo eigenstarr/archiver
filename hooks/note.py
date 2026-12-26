@@ -37,7 +37,7 @@ def changes(root):
         try:
             code = run.wait(float(os.environ.get("ARCHIVER_WAIT", 15)))  # hooks.json allows 20 seconds
         except subprocess.TimeoutExpired:
-            return "The indexes are still being brought up to date. That finishes by itself, and `find` already works, only slower. What changed is not listed this time."
+            return "The indexes are still being brought up to date. That finishes by itself, and `find` already works, only slower. `update` lists what changed."
         out.seek(0), err.seek(0)
         if not code:
             return out.read().decode("utf-8", "replace").replace("\r\n", "\n").strip()
@@ -66,6 +66,7 @@ def main(event):
 - To find or answer anything from its files, start with `{run} find WORDS`. It searches the indexes and the text inside Word, Excel, PowerPoint, PDF and email files, which a plain text search can't. Then the same command with `read FILE FILE` prints the ones that decide it. Where a skill or AGENTS.md says `folders`, it means this command.
 - Before you write a document of any kind here, load the make-file skill, so that it can be found later. Same for make-folder.
 - {index} is the way in for browsing.
+- If an index line turns out wrong or out of date, correct it with `describe FILE "title" "note"` before you answer.
 Changes since last time:
 {changes(root)}""")
 

@@ -43,10 +43,12 @@ sources:
 ```
 
 - `type`: a plain word or two, such as Note, Letter, Report, List, Plan.
-- `description`: one sentence on what is inside. Leave out amounts, salaries and other facts that will change or that not everyone should see in a list.
+- `description`: one sentence on what is inside. Leave out amounts, salaries, health details and other facts that will change or that not everyone should see in a list.
 - `sources`: the files it was made from, relative to this file, with spaces as `%20`. Leave it out if there are none.
 
 Other formats can't carry this block. If you make a Word file or PDF for the user, keep one file, not its drafts and exports too, and give it its line with `folders describe "path" "title" "one sentence"`.
+
+Leave passwords and full card numbers out of the file itself, and tell the user that you did.
 
 ## 5. Update the index
 

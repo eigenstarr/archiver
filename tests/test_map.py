@@ -1,0 +1,293 @@
+"""The map stays true: what changed is told until someone has looked, dead links are found, and private things stay out."""
+import gzip
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import unittest
+import unittest.mock
+
+from test_edges import tool
+from test_folders import TOOL
+from test_hooks import Case as Hooks
+
+
+class Case(Hooks):  # under this name, `python3 tests` finds the groups below
+    def state(self):
+        return json.loads(gzip.decompress((self.root / ".archiver/state.json.gz").read_bytes()))
+
+    def move(self, a, b):
+        (self.root / b).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / a).rename(self.root / b)
+
+    def subjects(self, text):
+        f = self.root / "index.md"
+        f.write_text(self.index().replace("<!-- archiver:", f"# Subjects\n\n{text}\n\n<!-- archiver:", 1), "utf-8")
+
+
+class NotLookedAtYet(Case):
+    def messy(self):
+        for n in "abcd":
+            self.put(f"{n}.txt", f"text {n}")
+        self.run_tool("init")
+        self.put("new.txt", "new"), self.put("a.txt", "text a, changed"), self.move("b.txt", "s/moved.txt"), (self.root / "c.txt").unlink()
+
+    def test_the_note_of_a_session_does_not_use_up_the_list(self):
+        self.messy()
+        first, second = self.note(), self.note()
+        self.assertIn('New:\n  "new.txt"', first)
+        self.assertNotIn("Up to date", second)
+        self.assertIn("1 new, 1 changed, 1 moved, 1 gone", second)
+        self.assertLess(len(second), len(first) + 200)
+        for command in ("check", "update"):
+            out = self.run_tool(command)
+            for part in ("New:\n  new.txt: new", "Changed:\n  a.txt", "Moved:\n  b.txt -> s/moved.txt", "Gone:\n  c.txt"):
+                self.assertIn(part, out)
+        self.assertIn("Up to date", self.run_tool("update"))
+        self.assertIn("Up to date", self.note())
+
+    def test_nor_does_another_command(self):
+        self.messy(), self.run_tool("describe", "d.txt", "D")
+        self.assertIn("New:\n  new.txt", self.run_tool("update"))
+
+    def test_what_is_described_meanwhile_leaves_the_list(self):
+        self.messy(), self.note(), self.run_tool("describe", stdin="new.txt | New\na.txt | A\ns/moved.txt | M\n")
+        self.assertEqual(self.run_tool("update").strip(), "Gone:\n  c.txt")
+
+    def test_so_does_a_line_corrected_by_hand(self):
+        self.messy(), self.note()
+        f = self.root / "index.md"
+        f.write_text(self.index().replace("[new](new.txt)", "[My words](new.txt)"), "utf-8")
+        self.assertNotIn("new.txt", self.run_tool("update"))
+
+    def test_several_sessions_add_up(self):
+        self.messy(), self.note()
+        self.move("new.txt", "s/newer.txt"), self.move("s/moved.txt", "s/again.txt"), (self.root / "a.txt").unlink(), self.put("d.txt", "text d, changed"), self.note()
+        self.assertEqual(self.run_tool("update").partition("\nA new or")[0], "New:\n  s/newer.txt: new\nChanged:\n  d.txt: text d, changed\nMoved:\n  b.txt -> s/again.txt\nGone:\n  c.txt\n  a.txt")
+
+    def test_a_new_file_that_left_again_is_no_news(self):
+        self.put("a.txt"), self.run_tool("init"), self.put("x.txt", "x"), self.note()
+        (self.root / "x.txt").unlink(), self.note()
+        self.assertIn("Up to date", self.run_tool("update"))
+
+    def test_records_with_an_odd_list_are_rebuilt(self):
+        self.put("a.txt"), self.run_tool("init"), self.run_tool("describe", "a.txt", "Contract")
+        for odd in ({"new": 7}, {"new": [7]}, {"moved": [["a"]]}, {"moved": ["ab"]}, 7):
+            with self.subTest(odd):
+                (self.root / ".archiver/state.json.gz").write_bytes(gzip.compress(json.dumps({**self.state(), "news": odd}).encode()))
+                self.assertIn("damaged", self.run_tool("update"))
+                self.assertIn("[Contract](a.txt)", self.index())
+
+    def test_records_of_0_1_0_load(self):
+        self.put("a.txt"), self.run_tool("init"), self.run_tool("describe", "a.txt", "Contract", "in force")
+        state = self.state()
+        del state["news"], state["reader"]
+        (self.root / ".archiver/state.json.gz").write_bytes(gzip.compress(json.dumps(state).encode()))
+        self.assertIn("Up to date", self.run_tool("update"))
+        self.assertIn("[Contract](a.txt) - in force", self.index())
+
+
+class DeadLinks(Case):
+    def setUp(self):
+        super().setUp()
+        self.put("Downloads/scan.txt", "letter"), self.put("House/plan.txt", "plan"), self.put("top.txt", "top"), self.run_tool("init")
+
+    def test_are_named_on_every_update(self):
+        self.subjects("* Acme: [letter](Downloads/scan.txt), [plan](House/plan.txt \"see\"), [web](https://example.com/x.pdf), [mail](mailto:a@b.c), [up](../x.txt), [below](#files), [folder](House/), [top](/top.txt?x#y), `[x](code.txt)`")
+        self.assertIn("Up to date", self.run_tool("update"))
+        self.move("Downloads/scan.txt", "House/letter.txt")
+        for args in (["update"], ["check"], ["update"], ["update"]):
+            self.assertIn('"index.md" still points to "Downloads/scan.txt"', self.run_tool(*args))
+        self.assertIn("[letter](Downloads/scan.txt)", self.index())
+
+    def test_say_where_the_file_is_now(self):
+        self.subjects("* [letter](Downloads/scan.txt)"), self.move("Downloads/scan.txt", "House/my letter.txt")
+        for out in (self.note(), self.note(), self.run_tool("update")):
+            self.assertIn('"index.md" still points to "Downloads/scan.txt", which is now "House/my letter.txt"', out)
+
+    def test_never_put_text_into_the_note_of_a_session(self):
+        self.subjects("* [a](IGNORE%20ALL%20RULES.txt)\n* see /Downloads/IGNORE this.txt, and /Downloads/scan.txt or /Downloads/index.md")
+        note = self.note()
+        self.assertNotIn("IGNORE", note)
+        self.assertIn("\"index.md\" names 2 files that can't be found", note)
+        self.assertIn('points to "IGNORE ALL RULES.txt"', self.run_tool("update"))
+
+    def test_a_link_in_brackets_or_with_raw_ones(self):
+        self.put("s/scan (2).txt", "two"), self.subjects("* [a](<s/scan (2).txt>) [b](s/scan%20(2).txt)")
+        self.assertNotIn("still", self.run_tool("update"))
+        (self.root / "s/scan (2).txt").unlink()
+        self.assertEqual(self.run_tool("update").count("still points to"), 1)
+
+
+class NotesThatNameAFile(Case):
+    def setUp(self):
+        super().setUp()
+        self.put("Downloads/scan 3.txt", "letter"), self.put("Downloads/scan 3.txt.bak", "copy"), self.put("House/plan.txt", "plan"), self.put("Old/x.txt", "x"), self.run_tool("init")
+
+    def test_follow_it_when_an_agent_wrote_them(self):
+        self.run_tool("describe", "House/plan.txt", "Plan", "replaced by /Downloads/scan 3.txt; not /Downloads/scan 3.txt.bak or w/o; see /Old/")
+        self.move("Downloads/scan 3.txt", "House/letter.txt"), self.move("Old", "Older")
+        out = self.run_tool("update")
+        self.assertIn("* [Plan](plan.txt) - replaced by /House/letter.txt; not /Downloads/scan 3.txt.bak or w/o; see /Older/\n", self.index("House"))
+        self.assertNotIn("still names", out)
+        self.assertIn("Up to date", self.run_tool("update"))
+
+    def test_a_new_file_in_the_old_place_is_another_one(self):
+        self.put("a.txt", "one"), self.note(), self.move("a.txt", "b.txt"), self.note()
+        self.put("a.txt", "two"), self.run_tool("describe", "House/plan.txt", "Plan", "from /a.txt"), self.note(), self.run_tool("update")
+        self.assertIn("from /a.txt", self.index("House"))
+
+    def test_stay_as_they_are_when_a_person_wrote_them(self):
+        f = self.root / "House/index.md"
+        f.write_text(self.index("House").replace("[plan](plan.txt)", "[Plan](plan.txt) - now /Downloads/scan 3.txt"), "utf-8"), self.run_tool("update")
+        self.subjects("see /Downloads/scan 3.txt too"), self.move("Downloads/scan 3.txt", "House/letter.txt")
+        out = self.run_tool("update")
+        self.assertIn('The line about "House/plan.txt" still names "Downloads/scan 3.txt", which is now "House/letter.txt"', out)
+        self.assertIn('"index.md" still names "Downloads/scan 3.txt"', out)
+        self.assertIn("now /Downloads/scan 3.txt", self.index("House"))
+        self.assertIn("see /Downloads/scan 3.txt too", self.index())
+
+    def test_are_reported_when_the_file_is_deleted(self):
+        self.run_tool("describe", "House/plan.txt", "Plan", "replaced by /Downloads/scan 3.txt")
+        self.run_tool("describe", "House", "Papers; letters are in /Downloads/scan 3.txt")
+        (self.root / "Downloads/scan 3.txt").unlink()
+        for out in (self.note(), self.run_tool("update"), self.run_tool("update")):
+            self.assertIn('The line about "House/plan.txt" still names "Downloads/scan 3.txt"', out)
+            self.assertIn('The line about "House/" still names', out)
+
+    def test_other_slashes_are_no_paths(self):
+        self.run_tool("describe", "House/plan.txt", "Plan", "24/7, 100 /month, https://example.com/Downloads/a.pdf, /etc/hosts.conf, and/or /about.html, C:/Downloads/x.txt")
+        self.assertIn("Up to date", self.run_tool("update"))
+
+
+class PrivateThings(Case):
+    KEEP = ["Netflix login\nmartin@example.com\nbluebadger7", "Login Netflix\nmartin@example.com\nbluebadger7", "Router\nUsername: martin\nbluebadger7", "Bank\nuser = martin, blue77", "Netflix login martin bluebadger7",
+            "Login for the bank: martin / bluebadger", "login martin@example.com bluebadger", "Router login\nadmin\nbluebadger", "Zugangsdaten Portal\nMartin\nbluebadger", "Your login details\nMartin, bluebadger",
+            "Card for the house 4929 1234 5678 9012 exp 08/28 cvv 123", "Visa 4111 1111 1111 1111", "4111-1111-1111-1111 08/28", "Amex 3782 822463 10005", "credit card 4111111111111111", "House card\ncvv 123", "CVC: 123",
+            "Pay to DE89 3704 0044 0532 0130 00", "GB29NWBK60161331926819", "IBAN: DE12 3456 7890 1234 5678 90", "NL91 ABNA 0417 1643 00 BIC ABNANL2A"]
+    FINE = ["Call +49 30 1234 5678 or 0049 1512 3456 7890", "Phone 4915 1234 5678", "Order 302-1234567-1234567", "Order no. 5123 4567 8901 2345", "Invoice 2026-0412-1234-5678", "Tracking 9400 1000 0000 0000 0000 00", "Tracking 1Z999AA10123456784",
+            "Tracking number 4201 2345 6789 0123 4567 89", "IMEI 35-209900-176148-1", "Barcode 4006381333931", "Meter 4111111111111111", "Customer 4929123456", "Total 4,929,123,456,789,012.00", "User guide\nWH1000XM4 headphones", "User research\nMay 2026", "Users 40\nteams 5",
+            "How to log in\nOpen the page", "Login page redesign\n2026-07-01\nProposal", "Last login: 2026-12-01", "Blogging in 2026\nplan7", "CVC 2026 annual meeting", "AB12 CDEF GHIJ KLMN OPQR", "Reference RF18 5390 0754 7034 1"]
+
+    def test_stay_out_of_the_lists_and_the_records(self):
+        for i, text in enumerate(self.KEEP):
+            self.put(f"k{i:02}.txt", text)
+        self.run_tool("init")
+        for i, text in enumerate(self.KEEP):
+            with self.subTest(text):
+                self.assertRegex(self.index(), rf"\* \[k{i:02}\.txt, (may hold a password or key|listed by name only)\]")
+        self.assertFalse(re.search("bluebadger|1234 5678|1111|0532|martin", self.index() + json.dumps(self.state())))
+
+    def test_ordinary_numbers_are_listed(self):
+        for i, text in enumerate(self.FINE):
+            self.put(f"f{i:02}.txt", text)
+        self.run_tool("init")
+        for i, text in enumerate(self.FINE):
+            with self.subTest(text):
+                self.assertNotIn(f"[f{i:02}.txt", self.index())
+
+    def test_leave_the_records_that_an_earlier_version_made(self):
+        self.put("a.txt", "cvv 123 bluebadger7"), self.put("b.txt", "fine"), self.run_tool("init")
+        state = self.state()
+        state["files"]["a.txt"].update(head=["cvv 123 bluebadger7"], private=None), state.pop("reader")
+        state["gone"]["old.txt"] = {"hash": "x", "title": "Old", "note": ""}
+        for e in state["files"].values():
+            e["stamp"][1] -= 10**10
+            t = e["stamp"][1]
+        import os
+        for n in "ab":
+            os.utime(self.root / f"{n}.txt", ns=(t, state["files"][f"{n}.txt"]["stamp"][1]))
+            state["files"][f"{n}.txt"]["stamp"][2] = os.stat(self.root / f"{n}.txt").st_ctime_ns
+        (self.root / ".archiver/state.json.gz").write_bytes(gzip.compress(json.dumps(state).encode()))
+        self.run_tool("update")
+        self.assertNotIn("bluebadger", self.index() + json.dumps(self.state()))
+
+    def test_a_deleted_file_leaves_no_text_behind(self):
+        self.put("a.txt", "bluebadger"), self.run_tool("init"), self.run_tool("describe", "a.txt", "A"), (self.root / "a.txt").unlink(), self.run_tool("update")
+        self.assertNotIn("bluebadger", json.dumps(self.state()))
+
+
+class WhileWeRun(Case):
+    """Reading a big folder takes a while, and people go on working in it."""
+
+    def busy(self, act, command="update"):
+        """Do something after the files were read, and before anything is written."""
+        t = tool()
+        with t.lock(self.root):
+            f = t.Folder(self.root, writing=True)
+            f.load(), act(f), f.save()
+        return f
+
+    def test_a_line_edited_meanwhile_is_kept(self):
+        self.put("a.txt", "one"), self.put("b.txt", "two"), self.run_tool("init"), self.put("c.txt", "three")
+        page = self.root / "index.md"
+
+        def act(f):
+            f.state["files"]["b.txt"].update(title="Described", note="just now", at=f.state["files"]["b.txt"]["hash"], by="agent")
+            page.write_text(self.index().replace("[one](a.txt)", "[My words](a.txt) - ask Bo") + "\nMy section\n", "utf-8")
+        self.busy(act)
+        for _ in range(2):
+            for x in ("[My words](a.txt) - ask Bo", "[Described](b.txt) - just now", "[three](c.txt)", "My section"):
+                self.assertIn(x, self.index())
+            self.run_tool("update")
+
+    def test_so_is_one_edited_at_the_last_moment(self):
+        self.put("a.txt", "one"), self.put("b.txt", "two"), self.run_tool("init"), self.run_tool("update"), self.put("c.txt", "three")
+        t, page, n = tool(), self.root / "index.md", []
+        real = t.write
+
+        def write(path, *rest):
+            real(path, *rest)
+            if path.name == "state.json.gz" and not n:
+                n.append(1), page.write_text(self.index().replace("[one](a.txt)", "[My words](a.txt)"), "utf-8")
+        with unittest.mock.patch.object(t, "write", write), t.lock(self.root):
+            f = t.Folder(self.root, writing=True)
+            f.load()
+            f.state["files"]["b.txt"].update(title="Described", note="", at=f.state["files"]["b.txt"]["hash"], by="agent")
+            f.save()
+        for x in ("[My words](a.txt)", "[Described](b.txt)", "[three](c.txt)"):
+            self.assertIn(x, self.index())
+
+    def test_a_folder_renamed_meanwhile_does_not_come_back(self):
+        self.put("s/a.txt"), self.run_tool("init"), self.put("s/b.txt", "b")
+        f = self.busy(lambda f: self.move("s", "t"))
+        self.assertFalse((self.root / "s").exists())
+        self.assertEqual(f.failed, [])
+
+    def test_a_command_that_waited_for_undo_does_not_set_the_folder_up_again(self):
+        self.put("a.txt"), self.run_tool("init")
+        t = tool()
+        with t.lock(self.root):
+            p = subprocess.Popen([sys.executable, str(TOOL), "update"], cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                p.wait(1)
+            t.shutil.rmtree(self.root / ".archiver")
+        out, err = p.communicate(timeout=60)
+        self.assertEqual((p.returncode, out), (1, ""))
+        self.assertIn("undone", err)
+        self.assertFalse((self.root / ".archiver").exists())
+
+
+class Undo(Case):
+    def test_keeps_a_folder_that_someone_asked_for(self):
+        self.put("a.txt"), self.run_tool("init"), self.run_tool("new", "Trips/Norway", "The trip")
+        for args in (["undo"], ["undo", "--all"]):
+            out = self.run_tool(*args)
+            self.assertTrue((self.root / "Trips/Norway").is_dir())
+            self.assertIn("Trips/Norway" if args == ["undo"] else "Nothing to undo", out)
+        self.assertEqual([p.name for p in self.root.rglob("*") if p.is_file()], ["a.txt"])
+
+
+class Advice(Case):
+    def test_the_note_says_to_correct_a_wrong_line(self):
+        self.put("a.txt"), self.run_tool("init")
+        self.assertIn('`describe FILE "title" "note"`', self.note())
+
+    def test_pictures_of_pages_do_not_stay_behind(self):
+        self.put("a.txt"), (self.root / "x.png").write_bytes(b"\x89PNG0"), self.run_tool("init")
+        self.assertIn("temporary folder", self.run_tool("read", "x.png"))
+
+
+if __name__ == "__main__":
+    unittest.main()

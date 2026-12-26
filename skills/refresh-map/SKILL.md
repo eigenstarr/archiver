@@ -10,7 +10,7 @@ compatibility: Python 3.11+. pdftotext (Poppler) to read PDFs.
 
 A wrong line is worse than a missing one, because the next reader trusts it.
 
-1. **Run `folders update`.** It fixes moves, removals and copies by itself, and lists what is new, changed or past its review date.
+1. **Run `folders update`.** It fixes moves, removals and copies by itself. It lists what is new or changed since the last `folders update`, also from earlier sessions, what is past its review date, and links and notes that name a file that isn't there. Correct those last ones.
 2. **Read the new and changed files that matter** (`folders read FILES`): letters, amendments, new versions, policies, emails announcing a change. Skip routine ones such as receipts, whose first lines already say enough.
 3. **For each, ask what it makes untrue.** A new letter can change a contract whose own file never changed. Search for the same subject (`folders find acme`) and correct those lines too, including the Subjects section of the top `index.md`.
 4. **Describe them in one go**, as `FILE | title | note` lines piped to `folders describe`. Say what is in force, what is replaced, and which file holds the fact. Don't copy the fact itself.

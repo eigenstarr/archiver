@@ -219,7 +219,7 @@ class SlowUpdate(Case):
         env = {**os.environ, "PATH": f"{self.root}/.archiver/bin:{os.environ['PATH']}"}
         self.assertIn("still being brought up to date", self.note(env={**env, "ARCHIVER_WAIT": "0.3"}))
         self.assertIn("LEASE", self.run_tool("find", "lease", **env))
-        self.assertIn("Up to date: 2 files", self.note(env=env))
+        self.assertIn("not looked at yet, from before: 1 new.", self.note(env=env))
         self.assertIn("[LEASE](new.pdf)", self.index())
         self.assertFalse((self.root / ".archiver/lock").exists())
 
@@ -250,7 +250,7 @@ class SlowUpdate(Case):
                     time.sleep(0.2)
                 time.sleep(1)  # Windows keeps the output files until the run has ended
                 self.assertEqual(os.listdir(self.root / "tmp"), ["x"])
-                self.assertIn("Up to date: 2 files", self.run_tool("update", cwd=self.root / "docs"))
+                self.assertRegex(self.run_tool("update", cwd=self.root / "docs"), "^(New|Changed):\n  new.txt: LEASE")
 
 
 class Settings(Case):

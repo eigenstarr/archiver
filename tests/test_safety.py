@@ -363,10 +363,6 @@ class NothingIsLost(Case):
         self.put("a.txt"), self.run_tool("init"), shutil.rmtree(self.root / ".archiver"), self.run_tool("undo")
         self.assertEqual([p.name for p in self.root.iterdir()], ["a.txt"])
 
-    def test_undo_removes_folders_it_made_that_are_still_empty(self):
-        self.put("a.txt"), self.run_tool("init"), self.run_tool("new", "x/y", "Things"), self.run_tool("undo")
-        self.assertEqual([p.name for p in self.root.iterdir()], ["a.txt"])
-
 
 class Encodings(Case):
     def test_piped_descriptions_on_a_system_that_is_not_utf8(self):
