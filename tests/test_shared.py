@@ -322,6 +322,43 @@ class Drives(Case):
         self.assertEqual((self.root / "index.md").read_bytes(), b"x")
 
 
+class BusyFiles(Case):
+    """Windows won't replace or delete a file while another program has it open."""
+
+    def busy(self, t, times):
+        left = {"replace": times, "unlink": times}
+
+        def wrap(name, real):
+            def do(*a, **k):
+                if left[name]:
+                    left[name] -= 1
+                    raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+                return real(*a, **k)
+            return do
+        t.WINDOWS = True
+        for where, name in ((t.os, "replace"), (t.pathlib.Path, "unlink")):
+            real = getattr(where, name)
+            self.addCleanup(setattr, where, name, real)
+            setattr(where, name, wrap(name, real))
+
+    def test_a_file_that_is_open_for_a_moment(self):
+        t = tool()
+        (self.root / t.HOME).mkdir()
+        self.busy(t, 3)
+        with t.lock(self.root):
+            t.write(self.root / "index.md", b"new")
+        self.assertEqual((self.root / "index.md").read_bytes(), b"new")
+        self.assertEqual(sorted(p.name for p in self.root.rglob("*") if p.is_file()), ["index.md"])
+
+    def test_a_lock_that_stays_open_does_not_spoil_the_run(self):
+        t = tool()
+        (self.root / t.HOME).mkdir()
+        t.PAUSES = (0.001,) * 3
+        self.busy(t, 99)
+        with t.lock(self.root):
+            pass  # the next run takes the lock over after ten seconds
+
+
 class UndoLeavesNothingUnsaid(Case):
     @unprivileged
     def test_folders_that_became_read_only_or_closed(self):

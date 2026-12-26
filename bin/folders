@@ -673,6 +673,20 @@ def fingerprint(s):  # Windows, and git on Windows, may change the line endings
 LEFTOVER = re.compile(r"\.(index|AGENTS)\.md\.\d+\.tmp")
 
 
+WINDOWS = os.name == "nt"
+PAUSES = (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1)
+
+
+def patiently(do, *args):
+    """Windows refuses to replace or delete a file while another program has it open, often only for a moment."""
+    for pause in PAUSES if WINDOWS else ():
+        try:
+            return do(*args)
+        except PermissionError:
+            time.sleep(pause)
+    return do(*args)
+
+
 def write(path, data, mode=None):
     path.parent.mkdir(exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
@@ -681,9 +695,9 @@ def write(path, data, mode=None):
         tmp.write_bytes(data)
         with contextlib.suppress(OSError):  # some drives have no permissions to set
             tmp.chmod(mode(tmp.stat().st_gid) if mode else (stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o666 & ~umask()))
-        os.replace(tmp, path)
+        patiently(os.replace, tmp, path)
     finally:
-        tmp.unlink(missing_ok=True)
+        patiently(tmp.unlink, True)
 
 
 def auto_title(path, e, common, size=90):
@@ -740,7 +754,8 @@ def lock(root):
     finally:
         done.set()
         if mine():
-            f.unlink(missing_ok=True)
+            with contextlib.suppress(PermissionError):  # then the next run takes it over
+                patiently(f.unlink, True)
 
 
 def find_root(start="."):
@@ -1059,7 +1074,7 @@ def cmd_undo(a):
                     write(page, ((top[0] if top else "") + own + "\n\n" + MARK + "\n").encode("utf-8", "surrogateescape"))
                     kept.append(d + INDEX)
                 else:
-                    page.unlink()
+                    patiently(page.unlink)
                     removed += 1
             except OSError:
                 stuck.append(d + INDEX)
@@ -1080,7 +1095,7 @@ def cmd_undo(a):
             else:
                 try:
                     if before.replace(b"\r\n", b"\n") == OWN_TITLE and not after.strip() and f.state.get("agents_md") != "added to":
-                        agents.unlink()
+                        patiently(agents.unlink)
                     else:  # the blank line above our section came with it
                         write(agents, re.sub(rb"\r?\n\Z", b"", before) + after)
                     removed += 1

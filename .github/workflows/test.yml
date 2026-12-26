@@ -14,3 +14,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python tests
+      - name: Many runs at once, many times, because this fails rarely
+        run: python tests test_safety.NothingIsLost
+        env:
+          REPEAT: 15

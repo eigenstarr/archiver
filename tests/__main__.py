@@ -1,4 +1,6 @@
-"""All tests, several groups at a time. Run: python3 tests"""
+"""All tests, several groups at a time. Run: python3 tests
+
+One group: python3 tests test_safety.NothingIsLost. Many times over: set REPEAT=15."""
 import concurrent.futures
 import os
 import pathlib
@@ -15,7 +17,7 @@ def run(group):
 
 
 with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as pool:
-    results = list(pool.map(run, sys.argv[1:] or groups))
+    results = list(pool.map(run, (sys.argv[1:] or groups) * int(os.environ.get("REPEAT", 1))))
 total = sum(int(n) for _, r in results for n in re.findall(r"^Ran (\d+) test", r.stderr, re.M))
 failed = [(g, r) for g, r in results if r.returncode]
 for group, r in failed:
