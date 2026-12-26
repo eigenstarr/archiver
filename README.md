@@ -21,7 +21,7 @@ You need [Claude Code](https://code.claude.com/docs/en/quickstart). If you have 
 
    > Map this folder so you can find things in it.
 
-Archiver needs Python 3.11 or later, and `pdftotext` (part of Poppler) to read PDFs. If you don't have them, ask Claude to install them.
+Archiver needs Python 3.11 or later (the one that comes with a Mac is older), and `pdftotext` (part of Poppler) to read PDFs. If you don't have them, ask Claude to install them.
 
 **Cowork:** Customize > Plugins > Add marketplace, type `eigenstarr/archiver`, then install Archiver from it. Nobody has tested it there yet.
 
@@ -53,7 +53,7 @@ Claude wrote the first two lines after reading the contracts. A script made the 
 
 - **Yes:** Word, Excel, PowerPoint, PDF, OpenDocument, rich text (`.rtf`), emails saved as `.eml` with their attachments, web pages and plain text.
 - **Only by looking:** scans and photos, which are listed as `not read` until Claude looks at them.
-- **No:** files with a password, and older Office and Outlook files (`.doc`, `.xls`, `.ppt`, `.msg`). Save them in a newer format first.
+- **No:** files with a password, older Office and Outlook files (`.doc`, `.xls`, `.ppt`, `.msg`), and Google documents that are only links (`.gdoc`). Save them in a newer format first.
 - **Only in part:** charts. Their titles and names are read, but not their figures, and Claude is told so.
 - **Missed without a warning:** pictures inside Office files, and shapes, headers and footers on an Excel sheet.
 

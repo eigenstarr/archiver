@@ -59,7 +59,7 @@ def main(event):
     run = command(sys.executable, TOOL)
     index = f'"{clean(root.as_posix())}/index.md"'
     if event == "SubagentStart":
-        note = f"""This folder is indexed. To find or answer anything from its files, start with `{run} find WORDS`. It also searches inside Word, Excel, PDF and email files. The same command with `read FILE FILE` prints their text. {index} is the way in for browsing."""
+        note = f"""This folder is indexed. To find or answer anything from its files, start with `{run} find WORDS`. It also searches inside Word, Excel, PowerPoint, PDF and email files. The same command with `read FILE FILE` prints their text. {index} is the way in for browsing."""
         print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": note}}))
         return
     print(f"""This folder is indexed.

@@ -52,6 +52,6 @@ Leave passwords and full card numbers out of the file itself, and tell the user 
 
 ## 5. Update the index
 
-Run `folders describe "path"`, unless you already gave it its line: it takes the line from the header. Don't run `folders update` for this. That clears the list of changes that still have to be looked at. If this file changes what an older one means, say so on the older one's line with `folders describe`, for example "replaced by the July letter". Leave the older file itself alone.
+Run `folders describe "path"`, unless you already gave it its line: it takes the line from the header. If it says that there is no setup here, leave it at that. Don't run `folders update` for this. That clears the list of changes that still have to be looked at. If this file changes what an older one means, say so on the older one's line with `folders describe`, for example "replaced by the July letter". Leave the older file itself alone.
 
 Tell the user where the file is.

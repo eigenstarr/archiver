@@ -35,6 +35,15 @@ class NotLookedAtYet(Case):
         self.run_tool("init")
         self.put("new.txt", "new"), self.put("a.txt", "text a, changed"), self.move("b.txt", "s/moved.txt"), (self.root / "c.txt").unlink()
 
+    def test_a_long_list_is_told_in_parts(self):
+        self.put("x.txt"), self.run_tool("init")
+        names = {self.put(f"new{i:02}.txt", str(i)).name for i in range(70)}
+        self.assertIn("and 40 more; `update`", self.run_tool("check"))
+        parts = [set(re.findall(r"new\d\d\.txt", self.run_tool("update"))) for _ in range(3)]
+        self.assertEqual([len(x) for x in parts], [30, 30, 10])
+        self.assertEqual(set.union(*parts), names)
+        self.assertIn("Up to date", self.run_tool("update"))
+
     def test_the_note_of_a_session_does_not_use_up_the_list(self):
         self.messy()
         first, second = self.note(), self.note()
@@ -361,6 +370,33 @@ class LinesNextToAnEditedOne(Case):
         f.write_text(self.index().replace(" - Everything for the client Acme", ""), "utf-8")
         self.run_tool("update")
         self.assertNotIn("Everything", self.index())
+
+
+class PeoplesWords(Case):
+    def test_an_editor_may_change_bullets_dashes_and_line_ends(self):
+        self.put("a.txt", "one"), self.put("b.txt", "two"), self.put("s/c.txt", "three"), self.run_tool("init"), self.run_tool("describe", "b.txt", "Lease", "in force")
+        f, page = self.root / "index.md", self.index()
+        for bullet, dash, end, bom in (("-", "-", "", ""), ("+", "–", "  ", ""), ("*", "—", "", "\ufeff")):
+            words = page.replace("[one](a.txt)", "[My words](a.txt) - ask Bob")
+            f.write_text(bom + re.sub(r"(?m)^\* (.*?)( - (.*))?$", lambda m: f"{bullet} {m[1]}" + (f" {dash} {m[3]}" if m[3] else "") + end, words), "utf-8")
+            self.run_tool("update")
+            self.assertEqual(self.index().lstrip("\ufeff"), words)
+
+    def test_describe_shows_the_ones_it_replaces(self):
+        self.put("a.txt", "one"), self.put("s/b.txt"), self.run_tool("init")
+        f = self.root / "index.md"
+        f.write_text(self.index().replace("[one](a.txt)", "[My words](a.txt) - ask Bob").replace("(s/) - 1 file", "(s/) - My papers"), "utf-8")
+        out = self.run_tool("describe", stdin="a.txt | Lease | in force\ns | Letters")
+        self.assertIn("  a.txt: My words; ask Bob\n  s/: My papers", out)
+        self.assertNotIn("person", self.run_tool("describe", "a.txt", "Old lease"))
+
+    def test_undo_all_says_where_it_took_them_out(self):
+        self.put("a.txt"), self.put("s/b.txt"), self.run_tool("init"), self.subjects("* mine")
+        rules = self.root / "AGENTS.md"
+        rules.write_text(rules.read_text("utf-8").replace("Off limits: nothing yet", "Off limits: s"), "utf-8")
+        self.assertIn("by an agent in index.md, AGENTS.md\n", self.run_tool("undo", "--all"))
+        self.run_tool("init")
+        self.assertNotIn("Also removed", self.run_tool("undo", "--all"))
 
 
 class Undo(Case):

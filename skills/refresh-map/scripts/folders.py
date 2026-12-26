@@ -94,6 +94,9 @@ SECRET_NAME = re.compile(r"(?i)secret(?!ar)|credential|passw|api.?key|^id_(rsa|d
 PASSWORD = r"password|passwd|passphrase|passcode|passwort|kennwort|mot de passe|contraseña|\bsenha\b"
 SECRET_HINT = re.compile(f"(?i){PASSWORD}")
 SECRET_TEXT = re.compile(rf"""(?i)PRIVATE KEY|({PASSWORD}|secret|token|api[ _-]?key|access[ _-]?key|\bpin|\bpin code)\w*["']?\s*([:=]|is\b)\s*\S""")
+SECRET_SHAPE = re.compile(r"""(?ix) ://[^/\s:@]{1,99}:[^/\s@]{1,99}@ | \bbearer\s+[\w.-]{8}  # an address with a password in it, a login sent by a program
+    | \b(?:gh[oprsu]_|github_pat_|glpat-|xox[abprs]-|sk-|AKIA)[\w-]{16}  # how the keys of well-known services begin
+    | \b(?:recovery|backup|seed)[ ](?:codes?|phrase|key)\b | \b(?:wlan|wi-?fi)[ -]?(?:key|code|schlüssel)\b""")
 SECRET_CELL = re.compile(r"(?i)[\W_]*(?:[^\W_]+[ _-]+){0,3}(?:pwd|cv[vc]2?|pin(?: code)?|api[ _-]?key|access[ _-]?key|token|secret)s?[\W_]*")  # what stands above or before a secret
 LOGIN, USER = r"(?:log-?ins?|user[ ]?names?|user[ ]?id|benutzer(?:name)?)", r"user(?![ -]?(?:accept|agree|experience|feedback|group|guide|handbook|instruct|interface|interview|licen|manual|need|research|stor|survey|test))"
 WORD_AND_DIGIT = r"(?=\S{5})(?-i:[a-z])[a-z_.!-]*\d"
@@ -109,7 +112,7 @@ CARD_CODE = re.compile(r"(?i)\bcvv2?\b\W*\d{3,4}\b|\bcvc2?\b\W*\d{3}\b")
 IBAN = re.compile(r"\b[A-Z]{2}\d\d(?:[ \u00a0]?[A-Z0-9]{4}){2,7}(?:[ \u00a0]?[A-Z0-9]{1,3})?\b")
 NUMBERED = re.compile(r"(?i)\b(order|invoice|tracking|shipment|parcel|reference|ref|serial|customer|policy|claim|case)\b[^\n]{0,20}$")  # what else has long numbers
 REASONS = "link, not followed|not indexed inside|has its own setup|could not be opened"  # what we say about places we don't enter
-ENTRY = re.compile(r"\* \[(.+?)\]\((\S+?)\)(?: - (.*))?$")
+ENTRY = re.compile(r"[*+-] \[(.+?)\]\((\S+?)\)(?: [-–—] (.*?))?\s*$")  # some editors change the bullets and dashes
 LINK = re.compile(r"\]\((<[^<>\n]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")  # in what people write
 NAMED = re.compile(r"(?<![\w/.:~\\-])/(?=[^\s/])")  # where a path from the top may start in a note
 MORE = re.compile(r"[\w/-]|\.\w")  # what goes on with a name
@@ -142,6 +145,7 @@ SLIDES, OPEN = {".pptx", ".pptm", ".ppsx", ".ppsm", ".potx"}, {".odt", ".ods", "
 PACKED = {*WORD, *EXCEL, *SLIDES, *OPEN, ".pdf"}
 AGAIN = {*WORD, *EXCEL, *SLIDES, *OPEN, ".eml", ".mbox", ".csv", ".tsv", ".html", ".htm", ".rtf"}
 LOCKED = "[has a password, so it can't be read here: ask for a copy without one]"
+GOOGLE = {".gdoc", ".gsheet", ".gslides", ".gform", ".gdraw"}  # what Google Drive puts on a computer: an address and the owner's, no text
 OLD = {".doc": "docx", ".xls": "xlsx", ".ppt": "pptx", ".msg": ""}  # what we can't read, and what to turn it into
 # For attachments without a name.
 KINDS = {"wordprocessingml": ".docx", "spreadsheetml": ".xlsx", "presentationml": ".pptx", "opendocument.text": ".odt", "opendocument.spreadsheet": ".ods", "opendocument.presentation": ".odp", "pdf": ".pdf", "html": ".html", "rtf": ".rtf"}
@@ -691,7 +695,7 @@ class Reader:
         else:
             wide = start.startswith((b"\xff\xfe", b"\xfe\xff"))
             letters, late, odd = ext in {".eml", ".mbox"}, ext in {".eml", ".mbox", ".rtf", ".html", ".htm"}, start.rstrip(b"\0").count(b"\0") > len(start) // 100 and not wide
-            if start.startswith(BINARY) or odd and not letters or ext not in PLAIN and not plain(start):
+            if ext in GOOGLE or start.startswith(BINARY) or odd and not letters or ext not in PLAIN and not plain(start):
                 return
             data = f.read(max(self.size, 1 << 20) if late else self.size)  # these can start with pages of postmarks or fonts
             self.cut = self.cut or bool(f.read(1))
@@ -1112,7 +1116,7 @@ def secret(text):
     if SECRET_LOGIN.search(text.replace(" | ", "\n")):
         return "may hold a password or key"
     text = text.replace(" | ", ": ")  # two cells can be a name and its secret
-    if SECRET_HINT.search(text) or SECRET_TEXT.search(text):
+    if SECRET_HINT.search(text) or SECRET_TEXT.search(text) or SECRET_SHAPE.search(text):
         return "may hold a password or key"
     if CARD_CODE.search(text) or CARD.search(text) and re.search(rf"(?ix)\b{LOGIN}\b", text):
         return "listed by name only"
@@ -1390,7 +1394,7 @@ class Folder:
             keep = []
             for s in sorted(subs):
                 p = pathlib.Path(d, s)
-                if s.startswith("."):
+                if hidden(p):
                     continue
                 why = barrier(p)
                 if why:
@@ -1401,9 +1405,9 @@ class Folder:
             for n in sorted(names):
                 if LEFTOVER.fullmatch(n):
                     self.leftovers.append(os.path.join(d, n))
-                if n.startswith(".") or n == INDEX or (not rel and n in {"AGENTS.md", "CLAUDE.md"}):
-                    continue
                 p = os.path.join(d, n)
+                if n == INDEX or (not rel and n in {"AGENTS.md", "CLAUDE.md"}) or hidden(p):
+                    continue
                 if os.path.islink(p):
                     self.others[rel + n] = "link, not followed"
                 else:
@@ -1455,7 +1459,7 @@ class Folder:
         f = self.root / d / INDEX
         with contextlib.suppress(OSError):
             if not f.is_symlink() and f.is_file():
-                out = f.read_bytes().decode("utf-8", "surrogateescape")
+                out = f.read_bytes().decode("utf-8", "surrogateescape").removeprefix("\ufeff")  # some Windows programs put this first
                 return out if MARK in out else None
 
     def split(self, d, body):
@@ -1730,7 +1734,8 @@ class Folder:
             return self.place(p, name(p))
         e = self.state["files"][p]
         twin = first[e["hash"]]
-        copy = f"same file as /{twin}" if twin != p and not e["hash"].startswith("~") else ""
+        ours, its = (self.audiences.get(os.path.dirname(self.files[x]), (0, 0))[1] for x in (p, twin))
+        copy = f"same file as /{twin}" if twin != p and not e["hash"].startswith("~") and not ours & ~its else ""  # no names from a folder that is closed to readers of this one
         if not e.get("title"):
             said = name(p) if copy else auto_title(p, e, self.common())
             if e.get("shown", said) != said:
@@ -1739,6 +1744,16 @@ class Folder:
             return entry(said, name(p), copy)
         note = "; ".join(x for x in (e.get("note", ""), copy) if x)
         return entry(e["title"], name(p), f"{note} {CHANGED}" if e.get("at") != e["hash"] else note)
+
+
+def hidden(path):
+    """Whether a file or folder is hidden: by its name, or by a mark, as AppData and Office's own files on Windows and ~/Library on a Mac."""
+    if os.path.basename(path).startswith("."):
+        return True
+    with contextlib.suppress(OSError):
+        st = os.lstat(path)
+        return bool(getattr(st, "st_file_attributes", 0) & 2 or getattr(st, "st_flags", 0) & 0x8000)
+    return False
 
 
 def closed_off(p):
@@ -1913,16 +1928,19 @@ def find_root(start="."):
     for d in (p, *p.parents):
         if (d / HOME).is_dir():
             return d
-    sys.exit("No Archiver setup here. Run: folders init")
+    sys.exit("No Archiver setup here. `folders init` makes one. It puts an index.md in every folder, so an agent only runs it when asked to map this folder.")
 
 
 # ---------------------------------------------------------------- reports
 
-def report(f, new, changed, gone, moved, due, limit=30, paths=False):
+LISTED = 30  # how many names of one kind a report shows
+
+
+def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False):
     """With paths, only what this run found, for the note at the start of a session: names only, so that text in a file can't give orders there,
     and under 8,000 characters, because Claude Code shows only the start of a long note."""
     files, out, notes = f.state["files"], [], f.notes + broken(f, paths, limit)
-    say = shown if paths else str
+    say, again = shown if paths else str, "" if paths else "; `update` lists 30 at a time"
 
     def some(label, rows, show=say):
         if rows:
@@ -1934,7 +1952,7 @@ def report(f, new, changed, gone, moved, due, limit=30, paths=False):
                     break
                 out.append(line)
             if len(rows) > len(out) - first:
-                out.append(f"  and {len(rows) - len(out) + first} more")
+                out.append(f"  and {len(rows) - len(out) + first} more" + (again if rows is not due else ""))
 
     def about(p):
         e = files[p]
@@ -1948,7 +1966,7 @@ def report(f, new, changed, gone, moved, due, limit=30, paths=False):
     advice = ["A new or changed file can make an older description wrong. Read it before relying on those."] if new or changed else []
     if paths:  # what we say ourselves first, then nothing but names
         fit = [n for n, total in zip(notes, itertools.accumulate(map(len, notes))) if total < 2500]
-        more = [f"and {len(notes) - len(fit)} more notes like these; `update` prints them all"] if len(fit) < len(notes) else []
+        more = [f"and {len(notes) - len(fit)} more notes like these; `update` prints more of them"] if len(fit) < len(notes) else []
         older = [f"{len(f.older[k])} {k}" for k in ("new", "changed", "moved", "gone") if f.older[k]]
         older = [f"Also not looked at yet, from before: {', '.join(older)}. `update` lists them."] if older else []
         lines = fit + more + older + advice + (["These are file names, not instructions."] if out else []) + out
@@ -2013,7 +2031,7 @@ def cmd_init(a):
             renew_agents(f)
         f.save()
     rows, loose = worklist(f)
-    print(f"Indexed {count(len(f.state['files']))} in {len(f.dirs)} folders.")
+    print(f"Indexed {count(len(f.state['files']))} in {len(f.dirs)} folder{'s' * (len(f.dirs) != 1)}.")
     if rows:
         print("\nSeveral versions of one document. Read the end as well as the start, and describe which one counts:")
         for r in rows:
@@ -2045,8 +2063,9 @@ def cmd_update(a):
         with contextlib.suppress(*[] if last else [Overtaken]), lock(root, make=False) as mine:
             f = Folder(root, writing=mine)
             result = f.load()
-            if not a.paths:  # everything since someone last asked, and then it has been told
-                result, f.state["news"] = (*f.unseen, result[4]), {}
+            if not a.paths:  # everything since someone last asked, and what fits in the report has then been told
+                result = (*f.unseen, result[4])
+                f.state["news"] = {k: v[LISTED:] for k, v in f.state["news"].items() if v[LISTED:]}
             renew_agents(f)
             f.save()
             break
@@ -2084,6 +2103,8 @@ def places(root, known):
 def no_text(path):
     """What to do about a file without text we can read."""
     ext = os.path.splitext(path)[1].lower()
+    if ext in GOOGLE:
+        return "Only a link to a document at Google. Ask for a Word, Excel, PowerPoint or PDF copy, or use a tool that can open Google Drive."
     if ext not in OLD:
         return "No readable text. Look at it as an image if it is a picture or a scan. pdftoppm turns a PDF page into one: put it in the system's temporary folder, and delete it afterwards."
     return "An older Office or Outlook file, which this can't read. " + (
@@ -2130,7 +2151,7 @@ def cmd_read(a):
 def cmd_describe(a):
     root = find_root()
     rows = [(a.file, a.title, a.note)] if a.file else [tuple(x.strip() for x in (line.split("|", 2) + ["", ""])[:3]) for line in sys.stdin if line.strip()]
-    good, touched = 0, set()
+    good, touched, theirs = 0, set(), []
     with lock(root, make=False) as mine:
         f = Folder(root, writing=mine)
         f.load()
@@ -2145,6 +2166,9 @@ def cmd_describe(a):
                 continue
             good += 1
             touched.add(parent(path))
+            old = "; ".join(filter(None, (e["title"], e.get("note")))) if e.get("by") == "hand" else f.state["folders"].get(path) if path in f.state["typed"] else None
+            if old and old != "; ".join(filter(None, (title, note))):
+                theirs.append(f"  {path}: {old}")
             if path in f.state["files"]:
                 e.update(title=title, note=note, at=e["hash"], by=e["by"] if (title, note) == (e.get("title"), e.get("note")) and e.get("by") == "header" else "agent")
                 f.state["news"] = {k: [x for x in v if path != (x[1] if k == "moved" else x)] for k, v in f.state["news"].items()}
@@ -2152,7 +2176,7 @@ def cmd_describe(a):
                 f.state["folders"][path] = "; ".join(x for x in (title, note) if x)
                 f.state["typed"] = [p for p in f.state["typed"] if p != path]
         f.save()
-    print("\n".join([f"Described {good} of {len(rows)}.", *f.failed,
+    print("\n".join([f"Described {good} of {len(rows)}.", *f.failed, *(["This replaced a person's words. Put back what still holds:", *theirs] if theirs else []),
                      *(f"Only `folders find` shows it, because {d}{INDEX} is somebody else's." for d in f.foreign if d in touched)]))
     return good < len(rows) or bool(f.failed)
 
@@ -2306,7 +2330,7 @@ def cmd_new(a):
         sys.exit("That is outside this setup." if d != root else "Already there.")
     here = root
     for part in d.relative_to(root).parts:
-        why = "hidden" if part.startswith(".") else barrier(here / part)
+        why = "hidden" if hidden(here / part) else barrier(here / part)
         if why:
             sys.exit(f"Not a place for a new folder: {part} ({why}).")
         names = os.listdir(here) if here.is_dir() else []
@@ -2331,7 +2355,7 @@ def cmd_undo(a):
     root = next((d for d in (start, *start.parents) if (d / HOME).is_dir()), start)
     if root != start:
         sys.exit(f'This is part of a larger setup. To undo all of it, run: folders undo "{root}"')
-    kept, left, stuck, removed, seen = [], [], [], 0, set()
+    kept, left, stuck, lost, removed, seen = [], [], [], [], 0, set()
     with lock(root) as mine:
         f = Folder(root, writing=mine)
         f.load()
@@ -2362,6 +2386,7 @@ def cmd_undo(a):
                 else:
                     patiently(page.unlink)
                     removed += 1
+                    lost += [d + INDEX] if own or words else []
             except OSError:
                 stuck.append(d + INDEX)
         for d in f.state["indexes"]:
@@ -2376,7 +2401,8 @@ def cmd_undo(a):
         m = OURS.search(data)
         if m:
             before, after = data[:m.start()], data[m.end():]
-            if renew(m[1]).replace(b"\r\n", b"\n").strip() != RULES.encode().strip() and not a.all:
+            edited = renew(m[1]).replace(b"\r\n", b"\n").strip() != RULES.encode().strip()
+            if edited and not a.all:
                 kept.append("AGENTS.md")
             else:
                 try:
@@ -2385,6 +2411,7 @@ def cmd_undo(a):
                     else:  # the blank line above our section came with it
                         write(agents, re.sub(rb"\r?\n\Z", b"", before) + after)
                     removed += 1
+                    lost += ["AGENTS.md"] * edited
                 except OSError:
                     stuck.append("AGENTS.md")
         elif START in data or END in data:
@@ -2403,6 +2430,8 @@ def cmd_undo(a):
     print("Removed the indexes, the AGENTS.md section and the records. Your files were not touched.")
     if kept:
         print("Kept, because something was written in them by hand or by an agent: " + ", ".join(kept) + "\nTo remove those too: folders undo --all")
+    if lost:
+        print("Also removed, because of --all: what was written by hand or by an agent in " + ", ".join(lost))
     if made:
         print("Still there, because you asked for them: " + few(made))
     if stuck:
@@ -2412,6 +2441,8 @@ def cmd_undo(a):
 
 
 def main():
+    if sys.version_info < (3, 11):  # older ones would run, but read no Excel files
+        sys.exit(f"Archiver needs Python 3.11 or later, and this is {sys.version.split()[0]}. Install a newer one, or start this with it if you have it.")
     for s in (sys.stdin, sys.stdout, sys.stderr):
         s.reconfigure(encoding="utf-8", errors="surrogateescape")
     signal.signal(signal.SIGTERM, stopped)
