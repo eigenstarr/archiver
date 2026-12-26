@@ -138,7 +138,7 @@ PACKINGS = {"", "7bit", "8bit", "binary", "base64", "quoted-printable", "x-uuenc
 # A sum in words: 61k, 19%, 80 euros, 95 per hour.
 SUM = re.compile(r"(?i)\d\s*(?:[km]|mio|bn)\b|%|\b(?:eur|euros?|usd|dollars?|gbp|pounds?|chf|francs?|sek|nok|dkk|pln|czk|jpy|yen|cad|aud|inr|cny)\b|(?:\bper|\ban?|\bpro|/)\s*(?:hour|hr|day|week|month|year|annum|stunde|tag|woche|monat|jahr)\b")
 # What a person sees in Word and PowerPoint files. Everything else between tags is left out: deleted text, field codes, positions of drawings.
-SEEN = re.compile(r"""<(?:\w+:)?(?:t(?:\s[^<>]*)?>([^<]*)|textpath\b[^<>]*?\sstring="([^"]*)"|(br|cr|tab|ptab|noBreakHyphen|comment)\b([^<>]*)>|(tbl|tr|tc)(?:\s[^<>]*)?>|grid(Span|Before)\s[^<>]*?w:val="(\d{1,4})")|</(?:\w+:)?(?:p|(tbl|tr|tc))>""")
+SEEN = re.compile(r"""<(?:\w+:)?(?:t(?:\s[^<>]*)?>([^<]*)|textpath\b[^<>]*?\sstring="([^"]*)"|(br|cr|tab|ptab|noBreakHyphen|comment)\b([^<>]*)>|(tbl|tr|tc)(?:\s[^<>]*)?>|grid(Span|Before)\s[^<>]*?w:val="(\d{1,4})")|</(?:\w+:)?(?:p|(tbl|tr|tc))>|(</?)w:txbxContent>|<w:pPr>(.*?)(?:</w:pPr>(?:\s*</w:pPrChange>\s*</w:pPr>)?|\Z)""", re.S)
 UNSEEN = re.compile(r"""<mc:Fallback\b.*?(?:</mc:Fallback>|\Z)|<w:moveFrom(?:\s[^<>]*)?(?<!/)>.*?(?:</w:moveFrom>|\Z)|<a:fld\b[^<>]*type="slidenum".*?(?:</a:fld>|\Z)""", re.S)
 STRING = re.compile(r"<t(?:\s[^<>]*)?>([^<]*)</t>")
 CELL = re.compile(r"""<c\b(?:\s+r="([A-Z]{1,3})\d*")?([^<>]*?)(?:/>|>(.*?)(?:</c>|\Z))""", re.S)
@@ -287,9 +287,113 @@ def attributes(tag):
     return {k.rpartition(":")[2]: html.unescape(v) for k, _, v in re.findall(r"""(?<![\w:.-])([\w:.-]+)=(["'])(.*?)\2""", tag, re.S)}
 
 
-def wording(xml):
+def whole(x, other=-1):
+    return int(x) if re.fullmatch(r"\d{1,5}", str(x)) else other
+
+
+def roman(n):
+    out = ""
+    for value, letters in ((1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")):
+        out, n = out + letters * (n // value), n % value
+    return out
+
+
+def lettered(n):
+    return chr(65 + (n - 1) % 26) * ((n - 1) // 26 + 1)  # after Z comes AA, then BB
+
+
+COUNTED = {"decimal": str, "decimalZero": "{:02}".format, "none": lambda n: "", "upperLetter": lettered, "lowerLetter": lambda n: lettered(n).lower(), "upperRoman": roman, "lowerRoman": lambda n: roman(n).lower()}
+
+
+class Clauses:
+    """The numbers of clauses and lists in a Word file. They are not in its text: Word counts them, and so do we."""
+
+    def __init__(self, numbering, styles):
+        self.unsure, self.counts, self.met = False, {}, set()
+        self.lists = {k: (self.levels(x), self.value("numStyleLink", x)) for k, x in self.each("abstractNum", "abstractNumId", numbering)}
+        self.nums = {k: (self.value("abstractNumId", x), self.levels(x), {whole(i): int(n) for i, y in self.each("lvlOverride", "ilvl", x) for n in re.findall(r'<w:startOverride\s[^<>]*?w:val="(\d{1,5})"', y)})
+                     for k, x in self.each("num", "numId", numbering)}
+        self.styles = {k: tuple(self.value(t, x) for t in ("numId", "ilvl", "basedOn")) for k, x in self.each("style", "styleId", styles)}
+
+    @staticmethod
+    def each(tag, key, xml):
+        return re.findall(rf'<w:{tag}\s(?:[^<>]*?\s)?w:{key}="([^"]*)"[^<>]*>(.*?)(?:</w:{tag}>|\Z)', xml, re.S)
+
+    @staticmethod
+    def value(tag, xml):
+        m = re.search(rf'<w:{tag}\s[^<>]*?w:val="([^"]*)"', xml)
+        return html.unescape(m[1]) if m else None
+
+    def levels(self, xml):
+        """{level: (kind, text, start, the level after which it starts again, its style, whether the numbers above it are plain ones)}"""
+        out = {}
+        for i, x in self.each("lvl", "ilvl", xml):
+            kind, text, start, again, style = (self.value(t, x) for t in ("numFmt", "lvlText", "start", "lvlRestart", "pStyle"))
+            out[whole(i)] = kind, text or "", whole(start, 0), whole(again, 9), style, "<w:isLgl" in x
+        return out
+
+    def number(self, settings):
+        """What Word prints before a paragraph with these settings."""
+        settings = settings.partition("<w:pPrChange")[0]
+        if re.search(r"<w:(?:del|moveFrom|vanish)\b", settings):  # its end is deleted or hidden, so it is no paragraph of its own
+            return ""
+        num, level, style, chain = *(self.value(t, settings) for t in ("numId", "ilvl", "pStyle")), []
+        direct = level
+        while num is None and style in self.styles and len(chain) < 20:
+            chain.append(style)
+            num, own, style = self.styles[style]
+            level = level or own
+        abstract, own, starts = self.nums.get(num, (None, {}, {}))
+        levels, link = self.lists.get(abstract, ({}, None))
+        if link in self.styles and self.styles[link][0] in self.nums:  # a list that borrows its looks
+            abstract = self.nums[self.styles[link][0]][0]
+            levels, _ = self.lists.get(abstract, ({}, None))
+        levels = {**levels, **own}
+        named = [i for x in chain for i, y in levels.items() if y[4] == x]
+        level = named[0] if named and not direct else whole(level or 0)
+        if level not in levels:
+            return ""
+        counts = self.counts.setdefault(abstract, {})
+        if num not in self.met:  # a list that starts again
+            self.met.add(num)
+            for i in starts:
+                counts.pop(i, None)
+        kind, text, start, _, _, plain = levels[level]
+        first = starts.get(level, start)
+        if level and first != start:  # programs don't agree on what this means
+            first = None
+        for i in range(level):  # nor on a level that was left out: does it count or not
+            counts.setdefault(i, None)
+        counts[level] = first if level not in counts else None if counts[level] is None else counts[level] + 1
+        for i in [i for i in counts if i > level and level < levels.get(i, (0, 0, 0, 9))[3]]:
+            del counts[i]
+        if kind == "bullet":
+            return "- "
+
+        def shape(i):
+            how = levels[i][0]
+            if counts[i] is None or how == "bullet":
+                raise KeyError
+            return COUNTED["decimal" if plain and how != "decimalZero" or not counts[i] and how != "none" else how](counts[i])  # a legal list has "Article IV" and then "4.1"
+        try:
+            out = re.sub(r"%(\d)", lambda m: shape(int(m[1]) - 1), text).strip()
+        except KeyError:  # a kind or a count we don't know: no number is better than a wrong one
+            self.unsure = True
+            return ""
+        return out + " " if out else ""
+
+
+def wording(xml, clauses=None):
     """The text of one part of a Word or PowerPoint file."""
+    boxes = 0
+
     def said(m):
+        nonlocal boxes
+        if m[9]:  # a text box
+            boxes += 1 if m[9] == "<" else -1
+            return ""
+        if m[10] is not None:
+            return clauses.number(m[10]) if clauses and not boxes else ""
         if m[3]:
             return {"br": "\n", "cr": "\n", "tab": "" if "=" in m[4] else "\t", "ptab": "\t", "noBreakHyphen": "-", "comment": "Comment: "}[m[3]]  # a tab with settings is a tab stop
         if m[5] or m[8]:
@@ -708,9 +812,12 @@ class Reader:
     def pages(self, z, ext):
         if ext in WORD:
             yield once(wording(x) for _, x in self.parts(z, r"word/header\d*\.xml"))
+            clauses = Clauses(self.part(z, "word/numbering.xml", 0.2), self.part(z, "word/styles.xml", 0.2))
             for n in ("document", "footnotes", "endnotes", "comments"):
                 for _, x in self.parts(z, rf"word/{n}\d*\.xml"):
-                    yield wording(x)
+                    yield wording(x, clauses if n == "document" else None)
+            if clauses.unsure:
+                self.say.append("[some numbers of clauses or lists are left out: they can't be told for certain]")
             yield once(wording(x) for _, x in self.parts(z, r"word/footer\d*\.xml"))
         elif ext in SLIDES:
             for n, x in self.parts(z, r"ppt/slides/slide\d+\.xml"):
