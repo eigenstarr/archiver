@@ -767,6 +767,96 @@ class NothingToRecord(Case):
             self.assertEqual(bool(self.records.stat().st_mode & 0o004), mode == 0o755)
 
 
+class NoticesGivenOnce(Case):
+    """A message or a search may be the first to notice something. It stays in the records until a session or an `update` has said it."""
+
+    def setUp(self):
+        super().setUp()
+        self.put("a.txt", "one"), self.put("s/b.txt", "two"), self.run_tool("init")
+        self.quiet = {"message": lambda: self.assertNotIn("again", self.message()), "find": lambda: self.run_tool("find", "one"), "describe": lambda: self.run_tool("describe", "a.txt", "A")}
+
+    def said_once(self, words, happen, quiet=("message", "find", "describe")):
+        for first in quiet:
+            for tell in (self.note, lambda: self.run_tool("update")):
+                with self.subTest(first):
+                    happen(), self.quiet[first](), self.quiet[first]()
+                    self.assertIn(words, self.run_tool("check"))
+                    self.assertIn(words, tell())
+                    self.assertNotIn(words, self.note() + self.run_tool("update"))
+
+    def test_an_index_that_was_put_back(self):
+        page, n = self.root / "index.md", iter(range(99))
+
+        def happen():
+            old = page.read_bytes()
+            self.put("a.txt", f"text {next(n)}"), self.run_tool("describe", "a.txt", f"Title {next(n)}"), self.run_tool("update")
+            page.write_bytes(old)
+            os.utime(page, (time.time() + 5,) * 2)
+        self.said_once('"index.md" was put back to an earlier version', happen)
+
+    def test_our_section_of_agents_md(self):
+        agents, old = self.root / "AGENTS.md", tool().OLD_BULLETS
+
+        def happen():
+            data = agents.read_bytes()
+            agents.write_bytes(data.replace(tool().NEW_BULLETS[0], [*old][0]))
+            self.assertNotEqual(agents.read_bytes(), data)
+        self.said_once("Brought our section of AGENTS.md up to date", happen, ["message"])
+
+    def test_damaged_records_that_a_description_rebuilt(self):
+        self.said_once("The records were damaged", lambda: (self.root / ".archiver/state.json.gz").write_bytes(b"junk"), ["describe"])
+
+    def test_a_message_leaves_damaged_records_to_the_session(self):
+        for junk in (b"junk", gzip.compress(b'{"files": []}')):
+            with self.subTest(junk):
+                (self.root / ".archiver/state.json.gz").write_bytes(junk), self.put("new.txt", "x")
+                before = self.snapshot()
+                self.assertEqual(self.message(), "")
+                self.assertEqual(self.snapshot(), before)
+                note = self.note()
+                self.assertIn("The records were damaged", note)
+                self.assertIn('"new.txt"', note)
+
+    def test_a_session_note_that_nobody_waited_for_has_not_said_it(self):
+        (self.root / ".archiver/state.json.gz").write_bytes(b"junk")
+        self.run_tool("update", "--paths", "--within", "0")
+        self.assertIn("The records were damaged", self.note())
+        self.assertNotIn("The records were damaged", self.note())
+
+
+class DescribedWhateverItsName(Case):
+    """Unfinished files stay out of the lists, but nobody's words are dropped for it."""
+
+    def test_keeps_its_line(self):
+        self.put("a.txt", "one"), self.put("gear.txt", "steel"), self.put("bolt.txt", "iron"), self.put("nut.txt", "zinc"), self.put("cog.txt", "brass"), self.run_tool("init")
+        self.run_tool("describe", "gear.txt", "Gear", "ask Ann")
+        page = self.root / "index.md"
+        page.write_text(self.index().replace("[iron]", "[My bolt]"), "utf-8"), self.run_tool("update")
+        state = self.state()  # as if an earlier version had listed them under these names
+        for old in ("gear", "bolt", "nut", "cog"):
+            self.move(f"{old}.txt", f"{old}.part")
+            state["files"][f"{old}.part"] = state["files"].pop(f"{old}.txt")
+        (self.root / ".archiver/state.json.gz").write_bytes(gzip.compress(json.dumps(state).encode()))
+        page.write_text(self.index().replace(".txt)", ".part)").replace("a.part", "a.txt").replace("[zinc]", "[My nut]"), "utf-8")
+        note = self.message()
+        self.assertNotRegex(note, "gear|bolt|nut")
+        for _ in range(2):
+            for line in ("* [Gear](gear.part) - ask Ann\n", "* [My bolt](bolt.part)\n", "* [My nut](nut.part)\n"):
+                self.assertIn(line, self.index())
+            self.assertNotIn("cog.part", self.index())
+            self.assertNotIn("Not here yet", self.index())
+            self.assertIn("gear.part | Gear", self.run_tool("find", "ann"))
+        self.assertIn("steel", self.run_tool("read", "gear.part"))
+        self.assertIn("Described 1 of 1", self.run_tool("describe", "gear.part", "Gear 2"))
+
+    def test_a_line_typed_for_one_that_is_not_listed(self):
+        self.put("a.txt", "one"), self.put("gear.part", "steel"), self.run_tool("init")
+        page = self.root / "index.md"
+        page.write_text(self.index() + "* [My gear](gear.part) - ask Ann\n", "utf-8"), self.run_tool("update")
+        self.assertRegex(self.index(), r"# Files\n(\n|\*.*\n)*\* \[My gear\]\(gear.part\) - ask Ann\n")
+        self.assertNotIn("Not here yet", self.index())
+
+
 class LinesNextToAnEditedOne(Case):
     def test_folders_keep_their_descriptions(self):
         self.put("a.txt"), self.put("Acme/b.txt"), self.run_tool("init")

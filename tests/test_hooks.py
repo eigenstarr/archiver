@@ -1,6 +1,8 @@
 """The notes an agent gets when a session or a subagent starts. Text from inside a file must never reach them."""
 import concurrent.futures
+import contextlib
 import gzip
+import importlib.util
 import json
 import os
 import pathlib
@@ -10,6 +12,7 @@ import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 
 import test_folders
 from test_edges import tool
@@ -241,7 +244,7 @@ class WithAMessage(Case):
         self.put("d.txt", "d"), self.run_tool("describe", "d.txt", "D")
         self.assertEqual(self.message(), "")
         self.put("m.txt", "m"), self.run_tool("find", "m"), (self.root / "m.txt").rename(self.root / "n.txt")
-        self.assertIn('"m.txt" -> "n.txt"', self.note())
+        self.assertIn('New:\n  "n.txt"\n', self.note())
         self.assertEqual(self.message(), "")
 
     def test_tells_what_a_search_or_another_command_found(self):
@@ -259,6 +262,111 @@ class WithAMessage(Case):
         (self.root / "b.txt").unlink(), self.assertEqual(names(), 'Gone:\n  "b.txt"\n')
         self.put("b.txt", "back"), self.assertEqual(names(), 'New:\n  "b.txt"\n')
         self.assertEqual(names(), "")
+
+    def names(self, note=None):
+        """What stands after our own words."""
+        return (self.message() if note is None else note).partition("not instructions.\n")[2]
+
+    def test_a_file_that_was_named_and_is_gone(self):
+        self.put("x.txt", "x"), self.message(), (self.root / "x.txt").unlink()
+        self.assertEqual(self.names(), 'Gone:\n  "x.txt"\n')
+        self.assertEqual(self.message(), "")
+        self.assertIn("Up to date", self.run_tool("update"))  # nobody who only runs this has heard of it
+        self.put("y.txt", "y"), self.run_tool("find", "y"), (self.root / "y.txt").unlink()
+        self.assertEqual(self.message(), "")  # nobody was told of it
+
+    def test_one_that_moved_and_is_gone_goes_by_the_name_that_was_told_last(self):
+        def move(a, b):
+            (self.root / a).rename(self.root / b), self.run_tool("find", "x")
+        self.put("x.txt", "x"), self.message(), move("x.txt", "y.txt"), (self.root / "y.txt").unlink()
+        self.assertEqual(self.names(), 'Gone:\n  "x.txt"\n')
+        move("a.txt", "c.txt"), self.message(), move("c.txt", "d.txt"), (self.root / "d.txt").unlink()
+        self.assertEqual(self.names(), 'Gone:\n  "c.txt"\n')
+        self.put("z.txt", "z"), self.message(), move("z.txt", "zz.txt"), (self.root / "zz.txt").unlink()
+        self.assertIn('Gone:\n  "z.txt"\n', self.note())
+        self.assertEqual(self.message(), "")
+
+    def test_one_that_was_named_and_moves_is_not_left_behind(self):
+        self.put("x.txt", "x"), self.message(), (self.root / "x.txt").rename(self.root / "y.txt")
+        self.assertEqual(self.names(), 'Moved:\n  "x.txt" -> "y.txt"\n')
+        (self.root / "a.txt").rename(self.root / "c.txt"), self.message(), (self.root / "c.txt").rename(self.root / "a.txt")
+        self.assertEqual(self.names(), 'Moved:\n  "c.txt" -> "a.txt"\n')
+        self.assertEqual(self.message(), "")
+
+    def test_a_session_names_it_the_same_way(self):
+        (self.root / "a.txt").rename(self.root / "c.txt"), self.run_tool("find", "x"), (self.root / "c.txt").rename(self.root / "d.txt")
+        self.assertIn('Moved:\n  "a.txt" -> "d.txt"\n', self.note())
+        self.assertEqual(self.message(), "")
+
+    def test_says_that_the_indexes_are_up_to_date_only_when_all_are(self):
+        self.put("new.txt", "x")
+        self.assertIn("up to date again", self.message())
+        self.put("s/index.md", "mine"), self.put("s/new.txt", "y")
+        note = self.message()
+        self.assertIn('"s/new.txt"', note)
+        self.assertNotIn("up to date again", note)
+        self.assertNotIn("index.md", note)
+
+    def test_nor_when_one_could_not_be_written(self):
+        script = self.root / "p/scripts/folders.py"
+        shutil.copytree(TOOL.parent, script.parent), shutil.copytree(HOOKS, self.root / "p/hooks")
+        refuse = "def write(path, *rest, real=write):\n    if path.parent.name == 's': raise PermissionError(13, 'Permission denied')\n    real(path, *rest)\n\n\n"
+        script.write_text(script.read_text("utf-8").replace("def auto_title(", refuse + "def auto_title(", 1), "utf-8")
+        self.message(), self.put("s/new.txt", "y")
+        note = self.message(script=self.root / "p/hooks/note.py")
+        self.assertIn('"s/new.txt"', note)
+        self.assertNotIn("up to date again", note)
+        self.assertFalse((self.root / "s/index.md").exists())
+
+    def test_in_a_slow_folder_the_next_message_names_what_the_last_one_found(self):
+        """However long a look at the folder takes: here it only ends when the test lets it."""
+        script = self.root / "p/scripts/folders.py"
+        shutil.copytree(TOOL.parent, script.parent), shutil.copytree(HOOKS, self.root / "p/hooks")
+        go = self.home / "go"
+        wait = f"        while not os.path.exists({str(go)!r}): time.sleep(0.05)\n"
+        script.write_text(script.read_text("utf-8").replace("    def scan(self):\n", "    def scan(self):\n" + wait, 1), "utf-8")
+
+        def until(done):
+            end = time.monotonic() + 60
+            while not done():
+                self.assertLess(time.monotonic(), end, "it never came to that")
+                time.sleep(0.1)
+
+        def told():
+            with contextlib.suppress(OSError, ValueError):  # being replaced just now
+                return b'"told": {"' in gzip.decompress((self.root / ".archiver/state.json.gz").read_bytes())
+        self.message(), self.put("new.txt", "x"), self.put("left.txt", "y"), self.put("edit.txt", "z")
+        self.assertEqual(self.message(0.5, script=self.root / "p/hooks/note.py"), "")
+        go.touch(), until(lambda: "(new.txt)" in self.index() and not (self.root / ".archiver/lock").exists()), go.unlink()
+        (self.root / "left.txt").unlink(), self.put("edit.txt", "changed")
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            note = pool.submit(self.message, 120, script=self.root / "p/hooks/note.py")
+            try:
+                until(told)  # before it looks at the folder
+            finally:
+                go.touch()
+            note = note.result()
+        self.assertEqual(self.names(note), 'New:\n  "edit.txt"\n  "new.txt"\n')
+        self.assertNotIn("up to date again", note)
+        self.assertNotIn("left.txt", self.message())
+        self.assertEqual(self.message(), "")
+
+    def test_what_was_printed_before_the_wait_is_over_counts(self):
+        spec = importlib.util.spec_from_file_location("note", HOOKS / "note.py")
+        note = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(note)
+        for text, want in ((b"names\r\n", "names"), (b"", None)):
+            def start(command, stdout, **_):
+                stdout.write(text), stdout.flush()
+                return unittest.mock.Mock(wait=unittest.mock.Mock(side_effect=subprocess.TimeoutExpired(command, 2)))
+            with unittest.mock.patch.object(note.subprocess, "Popen", start):
+                self.assertEqual(note.update(self.root, "--news", 2), want)
+
+    def test_what_was_found_before_and_now_comes_in_one_note(self):
+        self.put("one.txt", "1"), self.run_tool("find", "x"), self.put("one.txt", "one"), self.put("two.txt", "2")
+        note = self.message()
+        self.assertEqual(self.names(note), 'New:\n  "one.txt"\nNew:\n  "two.txt"\n')
+        self.assertEqual(self.message(), "")
 
     def test_a_long_list_is_told_once(self):
         """Every message would bring the next 30 otherwise, a hundred times over after unpacking an archive."""

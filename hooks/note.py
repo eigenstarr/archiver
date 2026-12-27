@@ -68,7 +68,7 @@ def main(event):
         return
     if event == "UserPromptSubmit":
         if news := update(root, "--news", 2):  # the message waits for this
-            print(f"This indexed folder changed, and its indexes are up to date again.\n{news}")
+            print(news)
         return
     sys.path.insert(0, str(TOOL.parent))
     sys.dont_write_bytecode = True  # the plugin's folder stays as it was installed
