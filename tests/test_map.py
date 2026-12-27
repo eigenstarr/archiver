@@ -378,7 +378,7 @@ class PrivateThings(Case):
         for name in ("letter", "sheet", "row"):
             head = self.state()["files"][name + ".pdf"]["head"]
             self.assertIn("…", " ".join(head), name)
-        self.assertIn("212-555-0147", self.state()["files"]["sheet.pdf"]["head"])
+        self.assertIn("212-555-0147", " ".join(self.state()["files"]["sheet.pdf"]["head"]))  # on a line of its own or not: each pdftotext has its own way
         self.assertNotRegex(self.index() + self.words(), self.DIGITS)
 
     def pdf(self, name, texts):
