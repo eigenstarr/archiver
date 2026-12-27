@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+- `folders update` and `folders check` end with the files that nobody has read yet: scans, photos and older Office files. They stay on this list until they are described. It shows 30 at a time, the newest first. One that is new since the last update stands at the top, marked `(new)`, and no longer under `New`. The note at the start of a session only says how many there are.
+- When you ask Claude to bring the map up to date, it now looks at those files too, and describes what each one is, the period and who it is for. If there are many, it asks first which ones matter.
+- `folders init` no longer lists files that are only online as files without readable text.
+- `folders init` no longer stops with an error when someone keeps saving `AGENTS.md` at that moment. It says that it left the file alone, and makes the indexes.
+- `folders undo` says so when it left a file in place because someone is editing it. Before, it said that it was not allowed to change it.
+
 ## 0.3.0 - 2026-12-27
 
 - New files are listed while you work. In Claude Code, the indexes are brought up to date with every message, and Claude is told the names of files that are new, changed, moved or gone. Each is told once, and text from inside a file is never repeated. Of a long list it gets 30 names and how many more there are, and `folders update` lists the rest. Without news nothing is added. Your message waits at most 2 seconds. A slower update finishes in the background, and its files are told with a later message.
