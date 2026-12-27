@@ -22,7 +22,7 @@ This is a guess, so don't count on it. It misses a paper that doesn't say what i
 
 None of this hides the file from your agent, which can still search and read it. Anyone who can open a folder can read its index. Set up private areas separately.
 
-In Claude Code, the plugin also runs the script when a session starts inside a folder you have mapped. Your agent reads your files with its own permissions, and what it reads goes to the company that runs its model.
+In Claude Code, the plugin also runs the script when a session starts and with every message, inside a folder you have mapped. The script stays on your computer, and all it then tells Claude about your files is their names. Your agent reads your files with its own permissions, and what it reads, those names included, goes to the company that runs its model.
 
 ## Files that give orders
 

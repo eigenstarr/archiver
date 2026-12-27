@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- New files are listed while you work. In Claude Code, the indexes are brought up to date with every message, and Claude is told the names of files that are new, changed, moved or gone. Each is told once, at most 30 of a kind at a time, and text from inside a file is never repeated. Without news nothing is added. Your message waits at most 2 seconds. A slower update finishes in the background, and its files are told with a later message.
+- New files are listed while you work. In Claude Code, the indexes are brought up to date with every message, and Claude is told the names of files that are new, changed, moved or gone. Each is told once, and text from inside a file is never repeated. Of a long list it gets 30 names and how many more there are, and `folders update` lists the rest. Without news nothing is added. Your message waits at most 2 seconds. A slower update finishes in the background, and its files are told with a later message.
 - `folders find` lists the new files it sees, also in Codex, Cursor and other agents. If it can't write, or another run is busy, it only searches.
+- The script's records are only written when they have something new to say, so a sync service has less to send.
 - Unfinished downloads (`.crdownload`, `.part`, `.partial`) and the files that Office makes while a document is open (`~$letter.docx`) are left out. A download is listed once it has its real name. If an earlier version listed such a file, it is reported as gone once.
 
 ## 0.2.1 - 2026-12-27

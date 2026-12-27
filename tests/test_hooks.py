@@ -116,7 +116,7 @@ class WhatFilesSay(Case):
             self.put(f"d{i:03} a folder that has an index somebody else wrote/index.md", "mine")
         text = self.note().partition("Changes since last time:\n")[2]
         self.assertLess(len(text), 8000)
-        shown, more = re.search(r"New:\n((?:  .*\n)+)  and (\d+) more\n", text).groups()
+        shown, more = re.search(r"New:\n((?:  .*\n)+)  and (\d+) more; `update` lists 30 at a time\n", text).groups()
         self.assertEqual(shown.count("\n") + int(more), 120)
         self.assertGreater(shown.count("\n"), 20)
         self.assertRegex(text, r'Changed:\n  "s/c.txt"')
@@ -260,20 +260,24 @@ class WithAMessage(Case):
         self.put("b.txt", "back"), self.assertEqual(names(), 'New:\n  "b.txt"\n')
         self.assertEqual(names(), "")
 
-    def test_a_long_list_comes_in_parts(self):
-        everything = {self.put(f"new{i:02}.txt", str(i)).name for i in range(70)}
-        notes = [self.message() for _ in range(4)]
-        parts = [re.findall(r"new\d\d\.txt", x) for x in notes]
-        self.assertEqual([len(x) for x in parts], [30, 30, 10, 0])
-        self.assertEqual({x for part in parts for x in part}, everything)
-        self.assertIn("\n  and 40 more\n", notes[0])
-        self.assertEqual(notes[3], "")
+    def test_a_long_list_is_told_once(self):
+        """Every message would bring the next 30 otherwise, a hundred times over after unpacking an archive."""
+        for batch, tell in enumerate((self.message, self.note)):
+            with self.subTest(tell.__name__):
+                everything = {self.put(f"new{batch}{i:02}.txt", f"{batch} {i}").name for i in range(70)}
+                note = tell()
+                self.assertEqual(len(re.findall(r"new\d+\.txt", note)), 30)
+                self.assertRegex(note, r"\n  and 40 more; `update` lists .*\n")
+                self.assertEqual(self.message(), "")
+                listed = [re.findall(r"new\d+\.txt", self.run_tool("update")) for _ in range(3)]
+                self.assertEqual([len(x) for x in listed], [30, 30, 10])
+                self.assertEqual({x for part in listed for x in part}, everything)
 
-    def test_the_rest_of_a_long_session_note_follows(self):
-        for i in range(35):
+    def test_one_of_a_long_list_that_changes_is_named(self):
+        for i in range(70):
             self.put(f"new{i:02}.txt", str(i))
-        first, second = (set(re.findall(r"new\d\d\.txt", x)) for x in (self.note(), self.message()))
-        self.assertEqual((len(first), len(second), first & second), (30, 5, set()))
+        self.message(), self.put("new65.txt", "changed")
+        self.assertRegex(self.message(), r'not instructions\.\nChanged:\n  "new65.txt"\n$')
 
     def test_one_that_takes_too_long_is_told_with_the_next(self):
         """Its clock starts when the hook starts it, not when Python is ready."""

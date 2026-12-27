@@ -14,7 +14,7 @@ import time
 import unittest
 import unittest.mock
 
-from test_edges import tool
+from test_edges import posix, tool
 from test_folders import MARK, TOOL
 from test_hooks import Case as Hooks
 from test_shared import unprivileged
@@ -695,6 +695,76 @@ class SearchThatCannotSave(Case):
                 t.cmd_find(argparse.Namespace(words=["acme"], limit=15))
         self.assertIn(False, held)
         self.assertFalse(held[-1])
+
+
+class NothingToRecord(Case):
+    """A sync service sends the records again whenever they are written, so that has to be worth it."""
+
+    def setUp(self):
+        super().setUp()
+        self.put("a.txt", "one"), self.put("s/b.txt", "two"), self.run_tool("init")
+        self.records = self.root / ".archiver/state.json.gz"
+
+    def settle(self, *names):
+        """Make files older than two seconds, as if we had waited."""
+        for name in names:
+            os.utime(self.root / name, ns=(time.time_ns() - 60 * 10 ** 9,) * 2)
+
+    def written(self, *commands):
+        """Whether any of these wrote the records."""
+        os.utime(self.records, (1, 1))
+        for do in commands:
+            do()
+        return self.records.stat().st_mtime != 1
+
+    def test_leaves_the_records_alone(self):
+        self.settle("a.txt", "s/b.txt"), self.message()
+        before = self.records.read_bytes()
+        for name, do in {"message": self.message, "find": lambda: self.run_tool("find", "two"), "session": self.note, "update": lambda: self.run_tool("update")}.items():
+            with self.subTest(name):
+                self.assertFalse(self.written(do))
+                self.assertEqual(self.records.read_bytes(), before)
+
+    def test_news_that_were_told_already_are_nothing_to_record(self):
+        self.put("new.txt", "x"), self.settle("a.txt", "s/b.txt", "new.txt"), self.message(), self.message()
+        self.assertFalse(self.written(self.message, lambda: self.run_tool("find", "x"), self.message))
+        self.assertIn("new.txt", self.run_tool("update"))
+
+    def test_a_file_that_was_too_young_to_be_trusted_is_read_again_only_once(self):
+        """The time of the last run tells which files were. It is written when that lets us trust one more."""
+        t, now = tool(), time.time_ns()
+        opened, digest = [], t.digest
+
+        def run(seconds):
+            opened.clear()
+            with unittest.mock.patch.object(t, "digest", lambda p, st: opened.append(os.path.basename(p)) or digest(p, st)), unittest.mock.patch.object(t.time, "time_ns", lambda: now + int(seconds * 10 ** 9)), t.lock(self.root):
+                f = t.Folder(self.root, writing=True)
+                f.load(), f.save()
+            return sorted(opened)
+        for name in ("a.txt", "s/b.txt"):
+            os.utime(self.root / name, ns=(now, now))
+        run(0)
+        self.assertFalse(self.written(lambda: self.assertEqual(run(1), ["a.txt", "b.txt"])))  # still too young
+        self.assertTrue(self.written(lambda: self.assertEqual(run(10), ["a.txt", "b.txt"])))
+        self.assertFalse(self.written(lambda: self.assertEqual(run(20), [])))
+
+    def test_a_date_in_the_future_does_not_count(self):
+        self.settle("a.txt"), os.utime(self.root / "s/b.txt", (time.time() + 10 ** 6,) * 2), self.message()
+        self.assertFalse(self.written(self.message))
+        self.put("s/b.txt", "TWO"), os.utime(self.root / "s/b.txt", (time.time() + 10 ** 6,) * 2)
+        self.assertTrue(self.written(lambda: self.assertIn('Changed:\n  "s/b.txt"', self.message())))
+
+    def test_an_index_that_was_deleted_comes_back_all_the_same(self):
+        self.settle("a.txt", "s/b.txt"), self.message()
+        (self.root / "s/index.md").unlink(), self.message()
+        self.assertIn("(b.txt)", self.index("s"))
+
+    @posix
+    def test_the_records_are_still_closed_when_a_folder_is(self):
+        self.settle("a.txt", "s/b.txt"), self.root.chmod(0o755), self.records.chmod(0o600), self.message()
+        for mode in (0o755, 0o700, 0o755):
+            (self.root / "s").chmod(mode), self.message()
+            self.assertEqual(bool(self.records.stat().st_mode & 0o004), mode == 0o755)
 
 
 class LinesNextToAnEditedOne(Case):

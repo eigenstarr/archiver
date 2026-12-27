@@ -1322,8 +1322,9 @@ class Folder:
         self.notes, self.failed, self.foreign = [], [], []
         self.files, self.dirs, self.others, self.leftovers, self.audiences, self.splits = {}, [""], {}, [], {}, {}
         self.state = {"files": {}, "folders": {}, "indexes": {}, "gone": {}, "made": [], "listed": [], "news": {}, "typed": []}  # typed: folders whose line a person wrote
-        self.state["told"] = {}  # what of the news a note has named, see `tell`
+        self.state["told"] = {}  # what of the news a note has told, see `tell`
         self.fresh, self.stale = True, False  # stale: an older version of this tool read the files
+        self.stored, self.settled = None, False  # the records as they are on the disk; whether the time of this run lets us trust one more file
         f = root / STATE
         if f.is_file():
             try:
@@ -1331,7 +1332,8 @@ class Folder:
             except OSError as e:
                 sys.exit(f"Can't read the records in {root / HOME}: {e.strerror}. If part of this folder is closed to other people, only the person who set it up can run this.")
             try:
-                data = json.loads(gzip.decompress(raw))
+                self.stored = gzip.decompress(raw).decode()
+                data = json.loads(self.stored)
                 if any(not isinstance(data.get(k, v), type(v)) for k, v in self.state.items()) or not sound(data):
                     raise ValueError
                 self.state.update(data)
@@ -1391,12 +1393,12 @@ class Folder:
         self.state["told"] = {p: said and p not in edited for p, said in self.state["told"].items() if p in listed}
 
     def tell(self, new=(), changed=(), gone=(), moved=()):
-        """Remember that a note named these: path -> whether it is as we said, or has changed since. "/" before a path: that something moved there."""
+        """Remember that a note told of these: path -> whether it is as we said, or has changed since. "/" before a path: that something moved there."""
         fresh = {*self.state["news"].get("new", [])}  # one that moved before anyone looked at it is still on the list as new
         self.state["told"].update(dict.fromkeys([*new, *changed, *gone, *("/" + b for _, b in moved), *(b for _, b in moved if b in fresh)], True))
 
     def untold(self):
-        """The news that no note has named: (new, changed, gone, moved)."""
+        """The news that no note has told: (new, changed, gone, moved)."""
         told, (new, changed, gone, moved) = self.state["told"], (self.state["news"].get(k, []) for k in ("new", "changed", "gone", "moved"))
         return ([p for p in new if p not in told], [p for p in new if not told.get(p, True)] + [p for p in changed if not told.get(p)],
                 [p for p in gone if p not in told], [m for m in moved if "/" + m[1] not in told])
@@ -1670,6 +1672,7 @@ class Folder:
                 now[path] = e
                 continue
             if e and e["hash"] == h:
+                self.settled |= st.st_mtime_ns < time.time_ns() - 2_000_000_000  # read again only because it was too young last time
                 again = again or "stamp" not in e
                 e["stamp"] = stamp
                 if again or hide != e.get("private"):  # we read it better now, or its permissions changed
@@ -1753,7 +1756,18 @@ class Folder:
     # ------------------------------------------------------------ writing indexes
 
     def record(self):
-        write(self.root / STATE, gzip.compress(json.dumps(self.state).encode(), mtime=0), self.records_mode)
+        """Write the records if they say anything new, because a sync service sends them again every time.
+        That we ran again is worth writing only when it settles that a file has not changed since we read it."""
+        f = self.root / STATE
+        if not self.settled and self.stored == json.dumps({**self.state, "ran": self.ran}):
+            with contextlib.suppress(OSError):
+                st = f.stat()
+                mode = self.records_mode(st.st_gid)
+                if (st.st_mode ^ mode) & 0o044:  # a folder was closed or opened since
+                    f.chmod(mode)
+                return
+        write(f, gzip.compress(json.dumps(self.state).encode(), mtime=0), self.records_mode)
+        self.stored = None
 
     def save(self, tries=5):
         """Write the records, then every index that differs."""
@@ -2063,10 +2077,10 @@ LISTED = 30  # how many names of one kind a report shows
 
 def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, brief=False):
     """With paths, only what this run found, for the note at the start of a session: names only, so that text in a file can't give orders there,
-    and under 8,000 characters, because Claude Code shows only the start of a long note. What it names is then told.
+    and under 8,000 characters, because Claude Code shows only the start of a long note. Then all of it is told, also what a long list leaves out.
     A brief one, for the note with a message, leaves out what would be the same every time."""
     files, out, notes = f.state["files"], [], [] if brief else f.notes + broken(f, paths, limit)
-    say, again = shown if paths else str, "" if paths else "; `update` lists 30 at a time"
+    say = shown if paths else str
 
     def some(label, rows, show=say):
         if rows:
@@ -2078,9 +2092,9 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, brief=F
                     break
                 out.append(line)
             if paths and rows is not due:
-                f.tell(**{label.lower(): rows[:len(out) - first]})
+                f.tell(**{label.lower(): rows})
             if len(rows) > len(out) - first:
-                out.append(f"  and {len(rows) - len(out) + first} more" + (again if rows is not due else ""))
+                out.append(f"  and {len(rows) - len(out) + first} more" + ("; `update` lists 30 at a time" if rows is not due else ""))
 
     def about(p):
         e = files[p]
@@ -2605,8 +2619,8 @@ def main():
         p.add_argument("dir", nargs="?", default=".")
         if cmd == "update":
             p.add_argument("--paths", action="store_true", help="name files without saying anything from inside them")
-            p.add_argument("--news", action="store_true", help="the same, for files that no note has named yet; says nothing without news or while another run is busy")
-            p.add_argument("--within", type=float, default=math.inf, metavar="SECONDS", help="after this long nobody reads the note any more, so what it names is not told yet")
+            p.add_argument("--news", action="store_true", help="the same, for files that no note has told of yet; says nothing without news or while another run is busy")
+            p.add_argument("--within", type=float, default=math.inf, metavar="SECONDS", help="after this long nobody reads the note any more, so nothing in it counts as told")
         if cmd == "undo":
             p.add_argument("--all", action="store_true", help="also remove sections written by hand or by an agent")
     p = sub.add_parser("describe")
