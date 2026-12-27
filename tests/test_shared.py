@@ -1,5 +1,8 @@
 """Shared drives, secrets and synced folders. Found by a third safety review. Each of these failed before it was fixed."""
+import argparse
+import contextlib
 import gzip
+import io
 import os
 import re
 import shutil
@@ -8,6 +11,7 @@ import subprocess
 import threading
 import time
 import unittest
+import unittest.mock
 
 from test_edges import posix, tool
 from test_folders import MARK, Case
@@ -44,6 +48,35 @@ class LockedFolders(Case):
         f = t.Folder(self.root)
         f.load()
         self.assertEqual(f.others, {"locked/": "could not be opened"})
+
+
+class RecordsDuringAScan(Case):
+    """A message tells what the records hold before it looks at the folder, and then doesn't know yet which folders are closed."""
+
+    def modes(self, prepare=lambda records: None):
+        """The permissions of the records when the look begins, and at the end."""
+        self.put("a.txt"), self.put("closed/pay.txt", "Pay list"), self.root.chmod(0o755), (self.root / "closed").chmod(0o700)
+        self.run_tool("init"), self.put("new.txt", "x"), self.run_tool("find", "x")
+        t, seen, records = tool(), [], self.root / ".archiver/state.json.gz"
+        prepare(records)
+        real = t.Folder.load
+
+        def load(f):
+            self.assertIn(b'"new.txt": ["new.txt", true]', gzip.decompress(records.read_bytes()))
+            seen.append(stat.S_IMODE(records.stat().st_mode))
+            return real(f)
+        with unittest.mock.patch.object(t.Folder, "load", load), contextlib.redirect_stdout(io.StringIO()) as out:
+            t.cmd_update(argparse.Namespace(dir=str(self.root), paths=False, news=True, within=60))
+        self.assertIn("new.txt", out.getvalue())
+        return [*seen, stat.S_IMODE(records.stat().st_mode)]
+
+    @posix
+    def test_stay_closed_when_a_folder_is(self):
+        self.assertEqual(self.modes(), [0o600, 0o600])
+
+    @unittest.skipIf(os.name != "posix" or os.geteuid() != 0, "only root can hand a file to another group")
+    def test_do_not_open_to_another_group(self):
+        self.assertEqual(self.modes(lambda records: (os.chown(records, -1, 12345), records.chmod(0o640))), [0o600, 0o600])
 
 
 class Secrets(Case):

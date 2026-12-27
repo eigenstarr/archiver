@@ -656,6 +656,181 @@ class WhileWeRun(Case):
         self.assertFalse((self.root / ".archiver").exists())
 
 
+class SavedAtTheWorstMoment(Case):
+    """A person saves an index or AGENTS.md just when we are about to replace it. Whatever the moment, their words stay."""
+
+    def setUp(self):
+        super().setUp()
+        self.put("a.txt", "one"), self.put("s/b.txt", "two"), self.run_tool("init"), self.run_tool("update")
+        self.page, self.agents, self.t = self.root / "index.md", self.root / "AGENTS.md", tool()
+
+    def type_(self):
+        self.page.write_text(self.index().replace("[one](a.txt)", "[My words](a.txt) - ask Bo"), "utf-8")
+
+    @contextlib.contextmanager
+    def just_before_replacing(self, file, act, times=1):
+        """Act when the new version of a file is ready and only has to take its place."""
+        real, left, file = self.t.pathlib.Path.write_bytes, [times], self.root / file
+
+        def write_bytes(path, data):
+            real(path, data)
+            if path.name.startswith(f".{file.name}.") and left[0] and os.path.samefile(path.parent, file.parent):
+                left[0] -= 1
+                act()
+        with unittest.mock.patch.object(self.t.pathlib.Path, "write_bytes", write_bytes):
+            yield
+        self.assertEqual(left[0], 0)
+
+    def after(self, method, act):
+        """Act when a method of Folder has ended for the first time."""
+        real, todo = getattr(self.t.Folder, method), [act]
+
+        def wrapped(folder, *args, **more):
+            out = real(folder, *args, **more)
+            if todo:
+                todo.pop()()
+            return out
+        return unittest.mock.patch.object(self.t.Folder, method, wrapped)
+
+    def run_here(self, command, **options):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            getattr(self.t, "cmd_" + command)(argparse.Namespace(dir=str(self.root), **options))
+        return out.getvalue()
+
+    def update(self):
+        return self.run_here("update", paths=False, news=False, within=60)
+
+    def test_after_the_last_look_at_what_was_edited(self):
+        for new in (False, True):  # the run has something to write itself, or the edit is all there is
+            with self.subTest(new=new):
+                self.page.write_text(self.index().replace("[My words](a.txt) - ask Bo", "[one](a.txt)"), "utf-8"), self.run_tool("update")
+                if new:
+                    self.put("c.txt", "three")
+                with self.after("waiting", self.type_):
+                    self.update()
+                self.assertIn("[My words](a.txt) - ask Bo", self.index())
+                self.run_tool("update")
+                self.assertIn("[My words](a.txt) - ask Bo", self.index())
+                self.assertIn("My words", json.dumps(self.state()))
+
+    def test_when_the_new_version_is_ready(self):
+        self.put("c.txt", "three")
+        with self.just_before_replacing("index.md", self.type_):
+            self.update()
+        for line in ("[My words](a.txt) - ask Bo", "[three](c.txt)"):
+            self.assertIn(line, self.index())
+
+    def test_while_we_wait_for_a_program_that_has_the_file_open(self):
+        """Windows refuses to replace it then, and the program is most likely an editor."""
+        self.put("c.txt", "three")
+        real, busy = self.t.os.replace, [1]
+
+        def replace(a, b):
+            if os.path.basename(b) == "index.md" and busy:
+                busy.pop(), self.type_()
+                raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+            real(a, b)
+        with unittest.mock.patch.object(self.t, "WINDOWS", True), unittest.mock.patch.object(self.t.os, "replace", replace):
+            self.update()
+        for line in ("[My words](a.txt) - ask Bo", "[three](c.txt)"):
+            self.assertIn(line, self.index())
+
+    def test_a_program_that_lets_nobody_read_the_file_is_waited_for(self):
+        self.put("c.txt", "three")
+        real, busy, ready = open, [3], []
+
+        def refuse(file, *args, **more):
+            if ready and busy[0] and os.path.basename(file) == "index.md":
+                busy[0] -= 1
+                raise PermissionError(13, "The process cannot access the file because it is being used by another process")
+            return real(file, *args, **more)
+        with self.just_before_replacing("index.md", lambda: ready.append(1)), unittest.mock.patch.object(self.t, "WINDOWS", True), unittest.mock.patch.object(self.t, "open", refuse, create=True):
+            self.assertNotIn("could not", self.update())
+        self.assertEqual(busy, [0])
+        self.assertIn("[three](c.txt)", self.index())
+
+    def test_again_and_again(self):
+        """Then we leave the file alone and say so. The next run does the rest."""
+        self.put("c.txt", "three"), self.type_()
+        n = iter(range(99))
+
+        def more():
+            self.page.write_text(self.index() + f"\nMy section {next(n)}\n", "utf-8")
+        with self.just_before_replacing("index.md", more, 6):
+            self.assertIn("could not write \"index.md\"", self.update())
+        self.assertIn("My section 5", self.index())
+        self.run_tool("update")
+        for words in ("[three](c.txt)", "[My words](a.txt) - ask Bo", *(f"My section {i}" for i in range(6))):
+            self.assertIn(words, self.index())
+
+    def test_an_index_of_their_own_in_a_new_folder(self):
+        for i, text in enumerate(("# My website\n", MARK + "\n# Files\n\n* [My words](c.txt) - ask Bo\n")):
+            with self.subTest(text):
+                self.put(f"new{i}/c.txt", "three")
+                with self.just_before_replacing(f"new{i}/index.md", lambda: self.put(f"new{i}/index.md", text)):
+                    self.update()
+                self.assertIn(text.splitlines()[-1], self.index(f"new{i}"))
+
+    def test_an_index_that_a_sync_service_brings_is_not_taken_for_theirs(self):
+        self.put("new/c.txt", "three")
+        with self.after("waiting", lambda: self.put("new/index.md", MARK + "\n# Files\n\n* [My words](c.txt) - ask Bo\n")):
+            self.assertNotIn("not ours", self.update())
+        self.assertIn("[My words](c.txt) - ask Bo", self.index("new"))
+
+    def test_a_line_for_a_file_that_is_not_here_when_undo_runs(self):
+        with self.after("waiting", lambda: self.page.write_text(self.index() + "* [Contract](later.pdf) - ask Bo\n", "utf-8")):
+            self.run_here("undo", all=False)
+        self.assertIn("[Contract](later.pdf) - ask Bo", self.index())
+
+    def test_agents_md_when_our_section_is_renewed(self):
+        self.agents.write_bytes(self.agents.read_bytes().replace(self.t.NEW_BULLETS[0], [*self.t.OLD_BULLETS][0]))
+        with self.just_before_replacing("AGENTS.md", lambda: self.agents.write_bytes(self.agents.read_bytes() + b"\nMy rule\n")):
+            self.update()
+        self.assertIn(b"\nMy rule\n", self.agents.read_bytes())
+        self.assertIn(self.t.NEW_BULLETS[0], self.agents.read_bytes())
+
+    def test_agents_md_when_the_folder_is_set_up(self):
+        for had in (None, "# Mine\n"):
+            with self.subTest(had):
+                self.run_tool("undo", "--all"), self.agents.unlink(missing_ok=True)
+                if had:
+                    self.put("AGENTS.md", had)
+                with self.just_before_replacing("AGENTS.md", lambda: self.agents.write_text("# My rule\n", "utf-8")):
+                    self.run_here("init")
+                self.assertRegex(self.agents.read_text("utf-8"), r"^# My rule\n\n<!-- archiver:start -->\n")
+                self.run_tool("undo")
+                self.assertEqual(self.agents.read_text("utf-8"), "# My rule\n")
+
+    def test_an_index_that_undo_takes_out(self):
+        for name, moment in {"after the last look": lambda: self.after("waiting", self.type_), "when it is ready": lambda: self.just_before_replacing("index.md", self.type_)}.items():
+            with self.subTest(name):
+                self.run_tool("init")
+                if name == "when it is ready":  # so that there is something to keep
+                    self.page.write_text("My section\n\n" + self.index(), "utf-8")
+                with moment():
+                    self.assertIn("Kept", self.run_here("undo", all=False))
+                self.assertIn("[My words](a.txt) - ask Bo", self.index())
+                self.assertFalse((self.root / "s/index.md").exists())
+                self.page.unlink()
+
+    def test_what_undo_deletes(self):
+        real = self.t.remove
+        for name, act, words in (("index.md", self.type_, "[My words](a.txt) - ask Bo"), ("AGENTS.md", lambda: self.agents.write_bytes(self.agents.read_bytes() + b"\nMy rule\n"), "\nMy rule\n")):
+            with self.subTest(name):
+                self.run_tool("init")
+                todo = [act]
+
+                def remove(path, *rest):
+                    if path.name == name and todo:
+                        todo.pop()()
+                    real(path, *rest)
+                with unittest.mock.patch.object(self.t, "remove", remove):
+                    self.run_here("undo", all=False)
+                self.assertEqual(todo, [])
+                self.assertIn(words, (self.root / name).read_text("utf-8"))
+                (self.root / name).unlink()
+
+
 class SearchThatCannotSave(Case):
     """A search lists what it saw. Where it can't, it only searches."""
 

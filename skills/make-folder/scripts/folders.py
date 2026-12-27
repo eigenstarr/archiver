@@ -25,6 +25,7 @@ import email
 import email.errors
 import email.header
 import email.message
+import errno
 import functools
 import gzip
 import hashlib
@@ -1324,6 +1325,7 @@ class Folder:
         self.files, self.dirs, self.others, self.leftovers, self.audiences, self.splits, self.unfinished = {}, [""], {}, [], {}, {}, {}
         self.state = {"files": {}, "folders": {}, "indexes": {}, "gone": {}, "made": [], "listed": [], "news": {}, "typed": []}  # typed: folders whose line a person wrote
         self.state.update(told={}, notices=[])  # what of the news a note has told, see `tell`; and what we say once, until a session or `update` has said it
+        self.places = None  # until `scan`
         self.fresh, self.stale = True, False  # stale: an older version of this tool read the files
         self.stored, self.settled = None, False  # the records as they are on the disk; whether the time of this run lets us trust one more file
         f = root / STATE
@@ -1549,6 +1551,9 @@ class Folder:
 
     def records_mode(self, gid):
         """The records hold text from every folder, so they are only for people who can get into all of them."""
+        if self.places is None:  # we don't know the folders yet, so nobody else gets in than before
+            st = os.stat(self.root / STATE)
+            return stat.S_IMODE(st.st_mode) & ~(0o040 if st.st_gid != gid else 0)
         with contextlib.suppress(OSError):
             all_ = [os.stat(self.root / d) for d in self.dirs]
             bits = 0o040 if all(opens(x, 0o1, gid) & 0o040 for x in all_) else 0
@@ -1563,6 +1568,14 @@ class Folder:
             if not f.is_symlink() and f.is_file():
                 out = f.read_bytes().decode("utf-8", "surrogateescape").removeprefix("\ufeff")  # some Windows programs put this first
                 return out if MARK in out else None
+
+    def unchanged(self, d, body):
+        """Whether the index in folder d still says this, or is still missing. An error when it can't be read just now, so that we try again."""
+        f = self.root / d / INDEX
+        if body is None or not os.path.lexists(f):
+            return body is None and not os.path.lexists(f)
+        open(f, "rb").close()
+        return self.body(d) == body
 
     def split(self, d, body):
         """split_index, which decides once: what we know about a file may change before we write."""
@@ -1604,7 +1617,7 @@ class Folder:
             if print_ in self.wrote:
                 if unfamiliar:  # a renamed folder: we know its files, but its waiting lines are only in here
                     sections = {WAITING: sections[WAITING]}
-                elif print_ == self.state["indexes"][d][-1] or written <= self.ran:
+                elif print_ == self.state["indexes"].get(d, [None])[-1] or written <= self.ran:
                     continue  # as we left it, or an old copy that a sync service brought back
                 else:
                     self.once(f"{shown(d + INDEX)} was put back to an earlier version, so its lines count again")
@@ -1811,8 +1824,8 @@ class Folder:
         out, known = {}, {}
         for d in self.dirs:
             f = self.root / d / INDEX
-            old = self.body(d)
-            if old is None and os.path.lexists(f):
+            old = self.bodies.get(d)  # as we last took it over: one that was edited since is not replaced below, but taken over first
+            if old is None and os.path.lexists(f) and self.body(d) is None:
                 self.notes.append(f"left alone, not ours: {shown(d + INDEX)}")
                 self.foreign += [d] * (d not in self.foreign)
                 if d in self.state["indexes"]:  # so that undo can mention it
@@ -1848,14 +1861,15 @@ class Folder:
         for f, (d, old, new) in out.items():
             if not f.parent.is_dir():  # renamed while we were busy
                 continue
-            if tries and (self.body(d) != old or old is None and os.path.lexists(f)):  # edited just now
-                late = True
-                continue
             try:
-                write(f, new.encode("utf-8", "surrogateescape"))
+                write(f, new.encode("utf-8", "surrogateescape"), None, lambda: self.unchanged(d, old))
+                self.bodies[d] = new
+            except Edited:
+                late = True
+                self.failed.append(f"could not write {shown(d + INDEX)}: someone is editing it")
             except OSError as e:
-                self.failed.append(f"could not write {shown(f.relative_to(self.root).as_posix())}: {e.strerror}")
-        if late:
+                self.failed.append(f"could not write {shown(d + INDEX)}: {e.strerror}")
+        if late and tries:
             self.failed = []
             return self.save(tries - 1)
         self.notes = [*dict.fromkeys(self.notes + self.failed)]
@@ -1968,16 +1982,51 @@ def patiently(do, *args):
     return do(*args)
 
 
-def write(path, data, mode=None):
+class Edited(Exception):
+    """Someone saved the file while we were busy with it."""
+
+
+def write(path, data, mode=None, same=lambda: True):
+    """Replace a file. `same` tells whether it is still the one that `data` was made from. It is asked right before every try:
+    Windows can keep us waiting while an editor has the file open."""
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
         tmp.touch(0o600)
         tmp.write_bytes(data)
         with contextlib.suppress(OSError):  # some drives have no permissions to set
             tmp.chmod(mode(tmp.stat().st_gid) if mode else (stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o666 & ~umask()))
-        patiently(os.replace, tmp, path)
+        patiently(if_same, same, os.replace, tmp, path)
     finally:
         patiently(tmp.unlink, True)
+
+
+def if_same(same, do, *args):
+    if not same():
+        raise Edited
+    do(*args)
+
+
+def remove(path, same):
+    patiently(if_same, same, os.unlink, path)
+
+
+def rewrite(path, change):
+    """Let `change` make new bytes of a file that people edit too, from its bytes, or None if there is no such file.
+    None leaves it alone and False deletes it. Tells whether anything was done."""
+    def read():
+        return path.read_bytes() if path.is_file() else None
+    for _ in range(6):
+        had = read()
+        new = change(had)
+        if new is None:
+            return False
+        with contextlib.suppress(Edited):
+            if new is False:
+                remove(path, lambda: read() == had)
+            else:
+                write(path, new, None, lambda: read() == had)
+            return True
+    raise OSError(errno.EBUSY, "someone is editing it")
 
 
 def auto_title(path, e, common, size=90):
@@ -2068,15 +2117,15 @@ def renew(section):
 def renew_agents(f):
     """Bring a section that an earlier version wrote up to date."""
     agents = f.root / "AGENTS.md"
-    try:
-        data = agents.read_bytes() if agents.is_file() else b""
-        m = OURS.search(data)
-        if not m or renew(m[1]) == m[1]:
-            return
-        if agents.is_symlink():
+
+    def change(data):
+        m = OURS.search(data or b"")
+        if m and renew(m[1]) != m[1]:
+            if not agents.is_symlink():
+                return data[:m.start(1)] + renew(m[1]) + data[m.end(1):]
             f.notes.append("AGENTS.md was left alone, because it is a link. Its lines about running `folders` are from an earlier version. Take them out yourself if you want.")
-        else:
-            write(agents, data[:m.start(1)] + renew(m[1]) + data[m.end(1):])
+    try:
+        if rewrite(agents, change):
             f.once("Brought our section of AGENTS.md up to date.")
     except OSError as e:
         f.notes.append(f"could not update AGENTS.md: {e.strerror}")
@@ -2095,11 +2144,11 @@ def find_root(start="."):
 LISTED = 30  # how many names of one kind a report shows
 
 
-def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=None):
+def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=None, room=4800):
     """With paths, only what this run found, for the note at the start of a session: names only, so that text in a file can't give orders there,
     and under 8,000 characters, because Claude Code shows only the start of a long note. Then all of it is told, also what a long list leaves out.
     With a lead, for the note with a message: that sentence and what changed, but nothing that would be the same every time.
-    An empty lead goes on with a note that has begun."""
+    An empty lead goes on with a note that has begun, and `room` is what that left of the length."""
     files, out, notes = f.state["files"], [], f.notes + broken(f, paths, limit) if lead is None else []
     say = shown if paths else str
 
@@ -2109,7 +2158,7 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
             first = len(out)
             for r in rows[:limit]:
                 line = f"  {show(r)}"
-                if paths and sum(map(len, out)) + len(line) > 4800:
+                if paths and sum(map(len, out)) + len(line) > room:
                     break
                 out.append(line)
             if paths and rows is not due:
@@ -2185,16 +2234,20 @@ def cmd_init(a):
         f = Folder(root, writing=mine)
         f.load()
         agents = root / "AGENTS.md"
-        had = agents.read_bytes() if agents.is_file() else b""
-        if agents.is_symlink() or had.startswith((b"\xff\xfe", b"\xfe\xff")):
+
+        def add(had):
+            if (had or b"").startswith((b"\xff\xfe", b"\xfe\xff")):
+                f.notes.append("AGENTS.md was left alone. Add the filing rules to it yourself if you want them.")
+            elif had and (START in had or END in had):
+                if not OURS.search(had):
+                    f.notes.append("AGENTS.md holds only part of our section, so it was left alone.")
+            else:
+                f.state["agents_md"] = "created" if had is None else "added to"
+                return (OWN_TITLE if had is None else had + b"\n") + START + b"\n" + RULES.encode() + END + b"\n"
+        if agents.is_symlink():
             f.notes.append("AGENTS.md was left alone. Add the filing rules to it yourself if you want them.")
-        elif not OURS.search(had) and (START in had or END in had):
-            f.notes.append("AGENTS.md holds only part of our section, so it was left alone.")
-        elif not OURS.search(had):
-            f.state["agents_md"] = "added to" if agents.exists() else "created"
-            write(agents, (had + b"\n" if agents.exists() else OWN_TITLE) + START + b"\n" + RULES.encode() + END + b"\n")
         else:
-            renew_agents(f)
+            rewrite(agents, add), renew_agents(f)
         f.state["notices"] = []  # printed below
         f.save()
     rows, loose = worklist(f)
@@ -2260,26 +2313,32 @@ def tell_news(root, late):
         if f.fresh:  # no records, or damaged ones: the next session says so
             return
 
-        def say(rows, lead):
+        def say(rows, lead, room=4800):
             if not any(rows) or late():
-                return False
-            print(report(f, *rows, [], paths=True, lead=lead), flush=True)
+                return ""
+            text = report(f, *rows, [], paths=True, lead=lead, room=room)
+            print(text, flush=True)
             if mine():
                 f.record()
-            return True
+            return text
 
         def here(p):
             return os.path.lexists(root / p)
         new, changed, gone, moved = f.untold()
         new, changed = ([p for p in x if here(p)] for x in (new, changed))
         begun = say((new, changed, [p for p in gone if not here(p)], [m for m in moved if here(m[1])]), "This indexed folder changed.")
-        f.load()
-        renew_agents(f)
-        f.save()
+        try:
+            f.load()
+            renew_agents(f)
+            f.save()
+        except Exception:
+            if not begun:
+                raise
+            return sys.excepthook(*sys.exc_info())  # the hook shows nothing of a run that failed, and these names count as told
         if begun and not late():  # one that changed before the last search or message and again before this one was named just now
             f.tell(changed=[p for p in new + changed if p in f.state["told"]])
             f.record()
-        say(f.untold(), "" if begun else "This indexed folder changed" + (". Not every index could be brought up to date, but `find` sees all files." if f.failed or f.foreign else ", and its indexes are up to date again."))
+        say(f.untold(), "" if begun else "This indexed folder changed" + (". Not every index could be brought up to date, but `find` sees all files." if f.failed or f.foreign else ", and its indexes are up to date again."), 4800 - len(begun))
 
 
 def cmd_check(a):
@@ -2594,24 +2653,33 @@ def cmd_undo(a):
                 continue
             page = pathlib.Path(here, INDEX)
             d = page.parent.relative_to(root).as_posix() + "/" if page.parent != root else ""
-            body = f.body(d)
             seen.add(d)
-            if body is None:
-                left += [d + INDEX] if d in f.state["indexes"] else []
-                continue
-            top = re.match(r"---\r?\n.*?\n---\r?\n", body, re.S)
-            own = f.split(d, body)[0][len(top[0]) if top else 0:].strip("\n")
-            own = "\n\n".join(x for x in (own, f"# {WAITING}\n\n" + "\n".join(waiting[d]) if d in waiting else "") if x)
-            words = "".join(f"# {title}\n\n" + "\n".join(rows) + "\n\n" for title, rows in f.typed(d).items() if rows)
-            try:
-                if (own or words) and not a.all:
-                    write(page, ((top[0] if top else "") + own + "\n\n" * bool(own) + MARK + "\n" + words).encode("utf-8", "surrogateescape"))
-                    kept.append(d + INDEX)
-                else:
-                    patiently(page.unlink)
-                    removed += 1
-                    lost += [d + INDEX] if own or words else []
-            except OSError:
+            for _ in range(6):  # again when someone edits it just now
+                if d in f.bodies and f.body(d) != f.bodies[d]:
+                    f.absorb([d])
+                    waiting = f.waiting()
+                body = f.bodies[d] if d in f.bodies else f.body(d)
+                if body is None:
+                    left += [d + INDEX] if d in f.state["indexes"] else []
+                    break
+                top = re.match(r"---\r?\n.*?\n---\r?\n", body, re.S)
+                own = f.split(d, body)[0][len(top[0]) if top else 0:].strip("\n")
+                own = "\n\n".join(x for x in (own, f"# {WAITING}\n\n" + "\n".join(waiting[d]) if d in waiting else "") if x)
+                words = "".join(f"# {title}\n\n" + "\n".join(rows) + "\n\n" for title, rows in f.typed(d).items() if rows)
+                try:
+                    if (own or words) and not a.all:
+                        write(page, ((top[0] if top else "") + own + "\n\n" * bool(own) + MARK + "\n" + words).encode("utf-8", "surrogateescape"), None, lambda: f.unchanged(d, body))
+                        kept.append(d + INDEX)
+                    else:
+                        remove(page, lambda: f.unchanged(d, body))
+                        removed += 1
+                        lost += [d + INDEX] if own or words else []
+                except Edited:
+                    continue
+                except OSError:
+                    stuck.append(d + INDEX)
+                break
+            else:
                 stuck.append(d + INDEX)
         for d in f.state["indexes"]:
             try:
@@ -2620,26 +2688,28 @@ def cmd_undo(a):
                 stuck.append(d + INDEX)
             except OSError:
                 pass  # it is gone
-        agents = root / "AGENTS.md"
-        data = agents.read_bytes() if agents.is_file() and not agents.is_symlink() else b""
-        m = OURS.search(data)
-        if m:
+        agents, fate = root / "AGENTS.md", []
+
+        def take_out(data):
+            fate[:] = []
+            m = OURS.search(data or b"")
+            if not m:
+                fate[:] = [left] * bool(data and (START in data or END in data))
+                return None
             before, after = data[:m.start()], data[m.end():]
-            edited = renew(m[1]).replace(b"\r\n", b"\n").strip() != RULES.encode().strip()
-            if edited and not a.all:
-                kept.append("AGENTS.md")
-            else:
-                try:
-                    if before.replace(b"\r\n", b"\n") == OWN_TITLE and not after.strip() and f.state.get("agents_md") != "added to":
-                        patiently(agents.unlink)
-                    else:  # the blank line above our section came with it
-                        write(agents, re.sub(rb"\r?\n\Z", b"", before) + after)
-                    removed += 1
-                    lost += ["AGENTS.md"] * edited
-                except OSError:
-                    stuck.append("AGENTS.md")
-        elif START in data or END in data:
-            left.append("AGENTS.md")
+            if renew(m[1]).replace(b"\r\n", b"\n").strip() != RULES.encode().strip():
+                fate[:] = [lost if a.all else kept]
+                if not a.all:
+                    return None
+            if before.replace(b"\r\n", b"\n") == OWN_TITLE and not after.strip() and f.state.get("agents_md") != "added to":
+                return False
+            return re.sub(rb"\r?\n\Z", b"", before) + after  # the blank line above our section came with it
+        try:
+            removed += not agents.is_symlink() and rewrite(agents, take_out)
+        except OSError:
+            fate = [stuck]
+        for names in fate:
+            names.append("AGENTS.md")
         made = [p for p in f.state["made"] if (root / p).is_dir()]
         away = root / f"{HOME}.{os.getpid()}.tmp"  # all at once, before another run gets its turn
         with contextlib.suppress(OSError):

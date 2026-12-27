@@ -351,6 +351,26 @@ class WithAMessage(Case):
         self.assertNotIn("left.txt", self.message())
         self.assertEqual(self.message(), "")
 
+    def test_what_was_named_first_is_shown_when_the_rest_goes_wrong(self):
+        script = self.home / "p/scripts/folders.py"
+        shutil.copytree(TOOL.parent, script.parent), shutil.copytree(HOOKS, self.home / "p/hooks")
+        script.write_text(script.read_text("utf-8").replace("    def scan(self):\n", f"    def scan(self):\n        raise ValueError({ORDER!r})\n", 1), "utf-8")
+        self.put("new.txt", "x"), self.run_tool("find", "x")
+        note = self.message(script=self.home / "p/hooks/note.py")
+        self.assertEqual(self.names(note), 'New:\n  "new.txt"\n')
+        self.assertNotIn("IGNORE", note)
+
+    def test_two_parts_are_no_longer_than_one(self):
+        def many(n):
+            for i in range(60):
+                self.put(f"{n}{i:02} letter about the renewal of the service agreement, final version, signed by both parties, scanned on a rainy day in the office.txt", f"{n} {i}")
+        many(1), self.run_tool("find", "x"), many(2)
+        note = self.message()
+        self.assertLess(len(note), 8000)
+        self.assertEqual(note.count("New:\n"), 2)
+        self.assertEqual(sum(map(int, re.findall(r"and (\d+) more", note))) + note.count('  "'), 120)
+        self.assertEqual(self.message(), "")
+
     def test_what_was_printed_before_the_wait_is_over_counts(self):
         spec = importlib.util.spec_from_file_location("note", HOOKS / "note.py")
         note = importlib.util.module_from_spec(spec)

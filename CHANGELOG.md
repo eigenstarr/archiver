@@ -6,6 +6,7 @@
 - `folders find` lists the new files it sees, also in Codex, Cursor and other agents. If it can't write, or another run is busy, it only searches.
 - The script's records are only written when they have something new to say, so a sync service has less to send.
 - What the script says only once, such as that an index was put back to an earlier version, is kept until the note of a session or `folders update` has said it.
+- A line you save at the very moment an update is writing is kept. Earlier versions could lose it: the update put its own version of the index over yours. The same goes for `AGENTS.md` and for `folders undo`.
 - Unfinished downloads (`.crdownload`, `.part`, `.partial`) and the files that Office makes while a document is open (`~$letter.docx`) are left out. A download is listed once it has its real name. A file with such a name stays listed if you or an agent wrote its line. If an earlier version listed one without that, it is reported as gone once.
 
 ## 0.2.1 - 2026-12-27
