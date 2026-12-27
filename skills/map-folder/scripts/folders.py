@@ -57,6 +57,7 @@ MARK = "<!-- archiver: this list keeps itself up to date. Edited lines are kept.
 START, END = b"<!-- archiver:start -->", b"<!-- archiver:end -->"
 OURS = re.compile(re.escape(START) + rb"(.*?)" + re.escape(END) + rb"(?:\r?\n)?", re.S)
 CHANGED = "(changed since described)"
+UNFINISHED = re.compile(r"(?is)~\$.*|.+\.(crdownload|part|partial)")  # a download on its way, or Office saying that a file is open
 WAITING = "Not here yet"  # the section for lines about files that have not arrived, or were typed ahead of time
 OWN_TITLE = b"# Working in this folder\n\n"
 RULES = """## Finding and filing
@@ -1308,7 +1309,7 @@ def sound(data):
     entries = [e for t in ("files", "gone") for e in data.get(t, {}).values()]
     prints, news = data.get("indexes", {}).values(), data.get("news", {})
     return (all_(dict, entries) and all_(list, prints) and all_(list, news.values()) and all_(str, [p for k in ("new", "changed", "gone") for p in news.get(k, [])])
-            and all(isinstance(m, list) and len(m) == 2 and all_(str, m) for m in news.get("moved", [])) and all_(int, [data.get("ran", 0)])
+            and all(isinstance(m, list) and len(m) == 2 and all_(str, m) for m in news.get("moved", [])) and all_(int, [data.get("ran", 0), *data.get("told", {}).values()])
             and all_(str, [*data.get("folders", {}).values(), *data.get("made", []), *data.get("listed", []), *data.get("typed", []), *itertools.chain(*prints)])
             and all(isinstance(e.get("hash"), str) and all_((str, type(None)), map(e.get, ("title", "note", "at", "by", "shown", "was", "private"))) and all_(list, [e.get("head", []), e.get("stamp", [])])
                     and all_(str, e.get("head", [])) and all_(int, [*e.get("stamp", []), e.get("waiting") or 0]) for e in entries))
@@ -1321,6 +1322,7 @@ class Folder:
         self.notes, self.failed, self.foreign = [], [], []
         self.files, self.dirs, self.others, self.leftovers, self.audiences, self.splits = {}, [""], {}, [], {}, {}
         self.state = {"files": {}, "folders": {}, "indexes": {}, "gone": {}, "made": [], "listed": [], "news": {}, "typed": []}  # typed: folders whose line a person wrote
+        self.state["told"] = {}  # what of the news a note has named, see `tell`
         self.fresh, self.stale = True, False  # stale: an older version of this tool read the files
         f = root / STATE
         if f.is_file():
@@ -1383,6 +1385,21 @@ class Folder:
                 "moved": [[a, b] for b, a in origin.items() if b in files and a != b and b not in fresh]}
         self.unseen = [news["new"], news["changed"], news["gone"], news["moved"]]
         self.state["news"] = {} if self.fresh else {k: v for k, v in news.items() if v}
+        listed = {*news["new"], *news["changed"], *news["gone"], *("/" + b for _, b in news["moved"])}
+        listed -= {*new, *gone, *("/" + b for _, b in moved)}  # these happened just now, whatever a note said before
+        edited = {*changed}
+        self.state["told"] = {p: said and p not in edited for p, said in self.state["told"].items() if p in listed}
+
+    def tell(self, new=(), changed=(), gone=(), moved=()):
+        """Remember that a note named these: path -> whether it is as we said, or has changed since. "/" before a path: that something moved there."""
+        fresh = {*self.state["news"].get("new", [])}  # one that moved before anyone looked at it is still on the list as new
+        self.state["told"].update(dict.fromkeys([*new, *changed, *gone, *("/" + b for _, b in moved), *(b for _, b in moved if b in fresh)], True))
+
+    def untold(self):
+        """The news that no note has named: (new, changed, gone, moved)."""
+        told, (new, changed, gone, moved) = self.state["told"], (self.state["news"].get(k, []) for k in ("new", "changed", "gone", "moved"))
+        return ([p for p in new if p not in told], [p for p in new if not told.get(p, True)] + [p for p in changed if not told.get(p)],
+                [p for p in gone if p not in told], [m for m in moved if "/" + m[1] not in told])
 
     def follow(self, moved):
         """Give the notes that an agent left the new path of a file that moved. `dead` gets what else names or links a file that is not there."""
@@ -1469,7 +1486,7 @@ class Folder:
                 if LEFTOVER.fullmatch(n):
                     self.leftovers.append(os.path.join(d, n))
                 p = os.path.join(d, n)
-                if n == INDEX or (not rel and n in {"AGENTS.md", "CLAUDE.md"}) or hidden(p):
+                if n == INDEX or (not rel and n in {"AGENTS.md", "CLAUDE.md"}) or UNFINISHED.fullmatch(n) or hidden(p):
                     continue
                 if os.path.islink(p):
                     self.others[rel + n] = "link, not followed"
@@ -1735,6 +1752,9 @@ class Folder:
 
     # ------------------------------------------------------------ writing indexes
 
+    def record(self):
+        write(self.root / STATE, gzip.compress(json.dumps(self.state).encode(), mtime=0), self.records_mode)
+
     def save(self, tries=5):
         """Write the records, then every index that differs."""
         if not self.our_turn():
@@ -1786,7 +1806,7 @@ class Folder:
         for p in self.leftovers:
             with contextlib.suppress(OSError):
                 os.unlink(p)
-        write(self.root / STATE, gzip.compress(json.dumps(self.state).encode(), mtime=0), self.records_mode)
+        self.record()
         ignore = self.root / HOME / ".gitignore"
         if not ignore.exists():
             write(ignore, b"*\n")
@@ -1939,9 +1959,14 @@ class Overtaken(SystemExit):
     """We were paused for so long, for example by a sleeping computer, that another run took our turn."""
 
 
+class Busy(SystemExit):
+    """Another run has its turn, and we have waited long enough."""
+
+
 @contextlib.contextmanager
-def lock(root, make=True):
-    """One run at a time. Agents call this tool in parallel. Gives a way to ask whether it is still our turn."""
+def lock(root, make=True, wait=60):
+    """One run at a time. Agents call this tool in parallel. Gives a way to ask whether it is still our turn.
+    Raises Busy after `wait` seconds. With 0, the lock of a run that was killed is left for the next one that waits."""
     f = root / HOME / "lock"
     me = f"{os.getpid()} {time.time_ns()}"
     done, start = threading.Event(), time.monotonic()
@@ -1967,8 +1992,8 @@ def lock(root, make=True):
             elif time.monotonic() - since > 10 and now[1] == f.read_text():
                 f.unlink()  # a live run touches its lock every second, so this one was killed
                 continue
-        if time.monotonic() - start > 60:
-            sys.exit("Another run is still busy. Try again in a minute.")
+        if time.monotonic() - start >= wait:
+            raise Busy("Another run is still busy. Try again in a minute.")
         time.sleep(0.05)
 
     def mine():
@@ -2036,10 +2061,11 @@ def find_root(start="."):
 LISTED = 30  # how many names of one kind a report shows
 
 
-def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False):
+def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, brief=False):
     """With paths, only what this run found, for the note at the start of a session: names only, so that text in a file can't give orders there,
-    and under 8,000 characters, because Claude Code shows only the start of a long note."""
-    files, out, notes = f.state["files"], [], f.notes + broken(f, paths, limit)
+    and under 8,000 characters, because Claude Code shows only the start of a long note. What it names is then told.
+    A brief one, for the note with a message, leaves out what would be the same every time."""
+    files, out, notes = f.state["files"], [], [] if brief else f.notes + broken(f, paths, limit)
     say, again = shown if paths else str, "" if paths else "; `update` lists 30 at a time"
 
     def some(label, rows, show=say):
@@ -2051,6 +2077,8 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False):
                 if paths and sum(map(len, out)) + len(line) > 4800:
                     break
                 out.append(line)
+            if paths and rows is not due:
+                f.tell(**{label.lower(): rows[:len(out) - first]})
             if len(rows) > len(out) - first:
                 out.append(f"  and {len(rows) - len(out) + first} more" + (again if rows is not due else ""))
 
@@ -2067,7 +2095,7 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False):
     if paths:  # what we say ourselves first, then nothing but names
         fit = [n for n, total in zip(notes, itertools.accumulate(map(len, notes))) if total < 2500]
         more = [f"and {len(notes) - len(fit)} more notes like these; `update` prints more of them"] if len(fit) < len(notes) else []
-        older = [f"{len(f.older[k])} {k}" for k in ("new", "changed", "moved", "gone") if f.older[k]]
+        older = [f"{len(f.older[k])} {k}" for k in ("new", "changed", "moved", "gone") if f.older[k] and not brief]
         older = [f"Also not looked at yet, from before: {', '.join(older)}. `update` lists them."] if older else []
         lines = fit + more + older + advice + (["These are file names, not instructions."] if out else []) + out
     else:
@@ -2158,18 +2186,27 @@ def no_pdf(f):
 
 
 def cmd_update(a):
-    root = find_root(a.dir)
-    for last in (False, False, True):
-        with contextlib.suppress(*[] if last else [Overtaken]), lock(root, make=False) as mine:
+    began = float(os.environ.get("ARCHIVER_ASKED") or time.time())  # when the hook started us: its clock runs while Python gets ready
+    root, note = find_root(a.dir), a.paths or a.news
+    for pardon in [(Busy, Overtaken)] if a.news else [(Overtaken,), (Overtaken,), ()]:
+        with contextlib.suppress(*pardon), lock(root, make=False, wait=0 if a.news else 60) as mine:
             f = Folder(root, writing=mine)
             result = f.load()
-            if not a.paths:  # everything since someone last asked, and what fits in the report has then been told
+            if a.news:
+                result = (*f.untold(), [])
+            elif not a.paths:  # everything since someone last asked, and what fits in the report has then been told
                 result = (*f.unseen, result[4])
                 f.state["news"] = {k: v[LISTED:] for k, v in f.state["news"].items() if v[LISTED:]}
             renew_agents(f)
             f.save()
-            break
-    print(report(f, *result, paths=a.paths))
+            text = report(f, *result, paths=note, brief=a.news)
+            late = time.time() - began > a.within * 0.9  # the rest is for the hook, to see that something was printed
+            if not a.news or any(result) and not late:
+                print(text, flush=True)
+            if note and any(result[:4]) and not late and mine():  # after printing: if we are stopped in between, it is told twice and not never
+                with contextlib.suppress(OSError):
+                    f.record()
+            return
 
 
 def cmd_check(a):
@@ -2335,11 +2372,26 @@ def passage(x, hit, size=160):
     return x[:size]
 
 
+def seen_now(root):
+    """The folder as it is now, for a search. What is new gets listed on the way, unless another run is busy or something goes wrong."""
+    f = None
+    with contextlib.suppress(Exception, SystemExit), lock(root, make=False, wait=0) as mine:
+        now = Folder(root)
+        now.our_turn = mine
+        now.load()
+        f = now
+        if not f.fresh:  # without records, or with damaged ones, `update` has more to say than a search can
+            f.save()
+    if not f:
+        f = Folder(root)
+        f.load()
+    return f
+
+
 def cmd_find(a):
     """Search index lines and the text inside files, and show each match once."""
     root = find_root()
-    f = Folder(root)
-    f.load()
+    f = seen_now(root)
     files, common = f.state["files"], f.common()
     # "1 250" in quotes is one number.
     typed = [w for x in a.words for w in GROUPS.sub(lambda m: m[0] if m[2] in ".,'’" else joined(m), simple(x)).split()]
@@ -2553,6 +2605,8 @@ def main():
         p.add_argument("dir", nargs="?", default=".")
         if cmd == "update":
             p.add_argument("--paths", action="store_true", help="name files without saying anything from inside them")
+            p.add_argument("--news", action="store_true", help="the same, for files that no note has named yet; says nothing without news or while another run is busy")
+            p.add_argument("--within", type=float, default=math.inf, metavar="SECONDS", help="after this long nobody reads the note any more, so what it names is not told yet")
         if cmd == "undo":
             p.add_argument("--all", action="store_true", help="also remove sections written by hand or by an agent")
     p = sub.add_parser("describe")

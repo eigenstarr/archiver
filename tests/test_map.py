@@ -1,5 +1,8 @@
 """The map stays true: what changed is told until someone has looked, dead links are found, and private things stay out."""
+import argparse
+import contextlib
 import gzip
+import io
 import json
 import os
 import re
@@ -14,6 +17,7 @@ import unittest.mock
 from test_edges import tool
 from test_folders import MARK, TOOL
 from test_hooks import Case as Hooks
+from test_shared import unprivileged
 
 
 class Case(Hooks):  # under this name, `python3 tests` finds the groups below
@@ -650,6 +654,47 @@ class WhileWeRun(Case):
         self.assertEqual((p.returncode, out), (1, ""))
         self.assertIn("undone", err)
         self.assertFalse((self.root / ".archiver").exists())
+
+
+class SearchThatCannotSave(Case):
+    """A search lists what it saw. Where it can't, it only searches."""
+
+    def setUp(self):
+        super().setUp()
+        self.put("a.txt", "one"), self.run_tool("init"), self.put("new.txt", "Acme letter")
+
+    def test_does_not_wait_for_another_run(self):
+        with tool().lock(self.root):
+            before, start = self.snapshot(), time.monotonic()
+            self.assertIn("new.txt", self.run_tool("find", "acme"))
+            self.assertLess(time.monotonic() - start, 40)  # other commands wait a minute
+            self.assertEqual(self.snapshot(), before)
+
+    @unprivileged
+    def test_works_in_a_folder_that_is_read_only(self):
+        before = self.snapshot()
+        for d in (self.root / ".archiver", self.root):
+            self.addCleanup(d.chmod, 0o755), d.chmod(0o555)
+        self.assertIn("new.txt", self.run_tool("find", "acme"))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_still_answers_when_writing_fails(self):
+        t = tool()
+        for error in (OSError(28, "No space left on device"), ValueError("anything"), t.Overtaken("paused")):
+            with self.subTest(error), unittest.mock.patch.object(t, "write", side_effect=error), unittest.mock.patch.object(t, "find_root", lambda: self.root):
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    t.cmd_find(argparse.Namespace(words=["acme"], limit=15))
+                self.assertIn("new.txt", out.getvalue())
+                self.assertFalse((self.root / ".archiver/lock").exists())
+
+    def test_lets_others_run_while_it_looks_inside_files(self):
+        t, held = tool(), []
+        look = t.look
+        with unittest.mock.patch.object(t, "look", lambda *a, **k: held.append((self.root / ".archiver/lock").exists()) or look(*a, **k)), unittest.mock.patch.object(t, "find_root", lambda: self.root):
+            with contextlib.redirect_stdout(io.StringIO()):
+                t.cmd_find(argparse.Namespace(words=["acme"], limit=15))
+        self.assertIn(False, held)
+        self.assertFalse(held[-1])
 
 
 class LinesNextToAnEditedOne(Case):

@@ -103,6 +103,19 @@ class Indexes(Case):
         self.assertIn("(bad.docx)", self.index())
         self.assertIn("[fine](good.txt)", self.index())
 
+    def test_unfinished_files_are_left_out_until_they_are_done(self):
+        self.put("old.txt"), self.run_tool("init")
+        for name in ("a.pdf.crdownload", "b.part", "c.partial", "D.PART", "~$letter.docx", "s/~$x.xlsx", "part.txt", "s/partial"):
+            self.put(name, f"zebra {name}")
+        update, find = self.run_tool("update"), self.run_tool("find", "zebra")
+        for text in (update, find, self.index() + self.index("s")):
+            self.assertNotRegex(text, r"(?i)crdownload|\.part\b|\.partial|~|%7E")
+            self.assertIn("part.txt", text)
+            self.assertIn("partial", text)
+        (self.root / "a.pdf.crdownload").rename(self.root / "a.pdf")
+        self.assertIn("New:\n  a.pdf", self.run_tool("update"))
+        self.assertIn("(a.pdf)", self.index())
+
     def test_exact_copies_are_named_as_copies(self):
         self.put("a/one.txt", "same"), self.put("b/copy.txt", "same")
         self.run_tool("init")
@@ -278,6 +291,12 @@ class Find(Case):
     def test_sees_files_added_since_the_last_update(self):
         self.put("a.txt", "x"), self.run_tool("init"), self.put("new.txt", "Acme letter")
         self.assertIn("new.txt", self.run_tool("find", "acme"))
+
+    def test_lists_them_too_and_they_stay_news(self):
+        self.put("a.txt", "x"), self.run_tool("init"), self.put("s/new.txt", "Acme letter")
+        self.run_tool("find", "x")
+        self.assertIn("* [Acme letter](new.txt)", self.index("s"))
+        self.assertIn("New:\n  s/new.txt", self.run_tool("update"))
 
 
 class Read(Case):
