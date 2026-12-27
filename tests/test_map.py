@@ -3,6 +3,7 @@ import gzip
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -227,6 +228,298 @@ class PrivateThings(Case):
                 self.assertIn(f"* [{want}](b{i}.txt)", self.index())
         self.assertIn("* [Pay IBAN …](h.md) - From …\n", self.index())
         self.assertNotRegex(self.index() + self.words(), self.NUMBERS)
+
+    TAXES = {
+        "Form W-9 SSN: 987-65-4321 Jo Birch": "Form W-9 SSN: … Jo Birch",
+        "Form 1040\nJo Birch 987 65 4321": "Form 1040; Jo Birch …",
+        "ITIN 987 – 65 – 4321, 1099-NEC": "ITIN …, 1099-NEC",
+        "Form W-2 Employee social security number 123-45-6789 Employer ID 12-3456789\nDirect deposit routing 021000021 account 000123456789":
+            "Form W-2 Employee social security number … Employer ID …; Direct deposit routing … account …",
+        "Employee's social security number\n123456789": "Employee's social security number; …",
+        "Recipient’s TIN: 123456789 Jo": "Recipient’s TIN: … Jo",
+        "Taxpayer identification number (TIN)\n\n  123456789": "Taxpayer identification number (TIN); …",
+        "Taxpayer with an invoice, SSN 123456789": "Taxpayer with an invoice, SSN …",
+        "Employee's social security number OMB No. 1545-0008\n123456789": "Employee's social security number OMB No. 1545-0008; …",
+        "PAYER'S TIN RECIPIENT'S TIN\n123456789 987654321 Jo": "PAYER'S TIN RECIPIENT'S TIN; … … Jo",
+        "PAYER'S TIN 12-3456789 RECIPIENT'S TIN\n987654321": "PAYER'S TIN … RECIPIENT'S TIN; …",
+        "Your first name Your social security number\nJo Birch 123456789": "Your first name Your social security number; Jo Birch …",
+        "SSNs: 123456789, 987654321 and 123454321": "SSNs: …, … and …",
+        "SSN of the customer\nInvoice number\n123456789\n987654321": "SSN of the customer; Invoice number; …; …",
+        "Customer's social security number\n123456789": "Customer's social security number; …",
+        "Customer: Jo Birch, SSN\n987654321": "Customer: Jo Birch, SSN; …", "Claim number Social security number\n987654321": "Claim number Social security number; …",
+        "Case no. 4471 Taxpayer identification number\n987654321": "Case no. 4471 Taxpayer identification number; …", "Employee's social security number Case no.\n987654321": "Employee's social security number Case no.; …",
+        "Claim number Social security number\nWC-2025-88 987654321": "Claim number Social security number; WC-2025-88 …", "Customer no. PAYER'S TIN RECIPIENT'S TIN\n88 12-3456789 987654321": "Customer no. PAYER'S TIN RECIPIENT'S TIN; 88 … …",
+        "Claim no. 88 SS#\n987654321": "Claim no. 88 SS; …", "Customer: Jo Form W-9\n987654321": "Customer: Jo Form W-9; …",
+        "Claim number …… Social security number ……\n987654321": "Claim number …… Social security number ……; …", "Customer: Jo Birch, Form W-9 Tax ID…\n987654321": "Customer: Jo Birch, Form W-9 Tax ID…; …",
+        "Claim number SSN\n12-3456789 987654321": "Claim number SSN; … …",
+        "Form W-9 SSN 987.65.4321.": "Form W-9 SSN ….",
+        "Form W-9\n9 8 7\n6 5\n4 3 2 1\nor 1 2 – 3 4 5 6 7 8 9": "Form W-9; …; …; …; or …",
+        "Jo SS# 987-65-4321": "Jo SS# …", "Jo SS No. 987654321": "Jo SS No. …", "Jo S.S.N. 987-65-4321": "Jo S.S.N. …", "Jo S.S. No. 987-65-4321": "Jo S.S. No. …", "Employer I.D. number 12-3456789": "Employer I.D. number …", "FormW-2 Jo 987-65-4321": "FormW-2 Jo …",
+        "Form 1120S for Alder LLC, 12-3456789": "Form 1120S for Alder LLC, …",
+        "SSNs: Jo 987654321, Al 876543219": "SSNs: Jo …, Al …", "Employee SSN 987654321 Employer 123456780": "Employee SSN … Employer …", "SSN: 987654321 (spouse: 876543219)": "SSN: … (spouse: …)",
+        "Social security number:\nClaim number:\n987654321\nWC-2025-88": "Social security number:; Claim number:; …; WC-2025-88", "SSN of customer: 987654321": "SSN of customer: …", "SSN of the customer 987654321": "SSN of the customer …", "SSN of our customer: 987654321": "SSN of our customer: …",
+        "Social security number of the policy holder: 987654321": "Social security number of the policy holder: …", "Name SSN\nJo Birch 987654321\nAl Moss 876543219": "Name SSN; Jo Birch …; Al Moss …",
+        "Tax IDs: Alder LLC 987654321; Birch LLC 876543219": "Tax IDs: Alder LLC …; Birch LLC …", "987654321 Jo Birch\nTotal 12\nForm W-9": "… Jo Birch; Total 12; Form W-9",
+        "Tax ID on request\nInvoice number\n555666777": "Tax ID on request; Invoice number; …", "Invoice number Tax ID\n555666777 12-3456789": "Invoice number Tax ID; … …", "Tax ID: 12-3456789\n555666777 Main order": "Tax ID: …; … Main order",
+        "Employer ID 12 3456789 or 12.3456789": "Employer ID … or …", "W-9 of Jo 987-654-321, Al 876 543 219": "W-9 of Jo …, Al …", "W-9 987/65/4321": "W-9 …", "W-9 line 100 987-65-4321-01": "W-9 line 100 …-01", "W-9 100 200 987 65 4321": "W-9 …", "W-9 1,987-65-4321": "W-9 1,…",
+        "Form W-9\nCustomer: 987-65-4321, Policy # 987 65 4321": "Form W-9; Customer: …, Policy # …", "SSN\nInvoice 987.65.4321": "SSN; Invoice …", "SSN, claim no. 2-987-65-4321, order 88 987-65-4321": "SSN, claim no. 2-…, order 88 …", "W-9 case 9 8 7 6 5 4 3 2 1": "W-9 case …",
+        "Form 8879 Jo Birch 987654321": "Form 8879 Jo Birch …", "Form 8879-EO, 12-3456789": "Form 8879-EO, …",
+        "Jo's social is 987-65-4321": "Jo's social is …", "Jo, social: 987654321": "Jo, social: …", "Jo SS: 987-65-4321": "Jo SS: …", "Jo soc sec 987654321": "Jo soc sec …", "SSN987-65-4321, EIN12-3456789": "SSN…, EIN…", '"employeeSsn": "987654321"': '"employeeSsn": "…"', "EmployeeSSN: 987-65-4321": "EmployeeSSN: …", "employerEIN 12-3456789": "employerEIN …",
+        "SSN/Case No.: 987654321": "SSN/Case No.: …", "Taxpayer ID / case no.: 987654321": "Taxpayer ID / case no.: …", "SSN or claim number 987654321": "SSN or claim number …", "Tax ID/Customer/Policy # 987654321": "Tax ID/Customer/Policy # …",
+        "SSN 9 8 7 6 5 4 3 2 1 2025": "SSN … 2025", "SSN 9 8 7 6 5 4 3 2 1 8 7 6 5 4 3 2 1 9": "SSN …", "Invoice 88 987654321 Form W-9": "Invoice 88 … Form W-9", "Form W-9 987654321 USD 12.00": "Form W-9 … USD 12.00",
+        "Schedule K-1 (Form 1065)\nPartner's identifying number\n123-45-6789": "Schedule K-1 (Form 1065); Partner's identifying number; …"}
+    BANKS = {
+        "Citibank, N.A.\nAccount number 000123456789": "Citibank, N.A.; Account number …", "KeyBank\nAccount number 000123456789": "KeyBank; Account number …", "BankUnited\nAccount number 000123456789": "BankUnited; Account number …",
+        "Alder Credit Union\nAccount number 000123456789": "Alder Credit Union; Account number …", '{"accountNumber": "000123456789"}': '{"accountNumber": "…"}', "bankAccount 000123456789": "bankAccount …",
+        "Form 1099-NEC 2025\nRECIPIENT'S TIN Account number (see instructions)\n987-65-4321 000123456789": "Form 1099-NEC 2025; RECIPIENT'S TIN Account number (see instructions); …", "Form 1098 Mortgage interest\nAccount number (see instructions)\n0001 2345 67": "Form 1098 Mortgage interest; Account number (see instructions); …",
+        "Form 1040 2025\nAccount number 000123456789": "Form 1040 2025; Account number …", "Tax ID on file, acct. 0001234567": "Tax ID on file, acct. …", "W-9 of Jo, A/C No. 0001234567": "W-9 of Jo, A/C No. …", "First Bank\na/c 000123456789 Jo Birch": "First Bank; a/c … Jo Birch",
+        "First Bank\nRouting numbers: ACH 021000021, wire 876543219": "First Bank; Routing numbers: ACH …, wire …", "First Bank\nAccount number:\nCustomer number:\n000123456789\n4471": "First Bank; Account number:; Customer number:; …; 4471",
+        "First Bank\nYour account number is 000123456789.": "First Bank; Your account number is ….", "First Bank\nAccount number for direct deposit: 000123456789": "First Bank; Account number for direct deposit: …", "First Bank\nAccount: Checking 000123456789": "First Bank; Account: Checking …",
+        "First Bank\nAccount number\nChecking 000123456789\nSavings 000987654321": "First Bank; Account number; Checking …; Savings …", "Account number: Routing number: 021000021\n000123456789": "Account number: Routing number: …; …",
+        "First Bank\nCustomer account 000123456789": "First Bank; Customer account …", "First Bank\nAccount number of the customer: 000123456789": "First Bank; Account number of the customer: …", "000123456789\nJo Birch\nFirst Bank\nYour account": "…; Jo Birch; First Bank; Your account",
+        "First Bank\nAccount Phone Opened\n0001-2345-6789 212-555-0147 2025-12-31": "First Bank; Account Phone Opened; … 212-555-0147 2025-12-31", "First Bank account 021000021 0001 2345 6789 61,000.00": "First Bank account … 61,000.00",
+        "First Bank account 0001 2345 6789 0123 4567": "First Bank account …", "First Bank account 000123456789 USD 1,250.00": "First Bank account … USD 1,250.00", "First Bank account 000123456789 USD": "First Bank account … USD", "First Bank account 000123 - 456789": "First Bank account …",
+        "First Bank\nCustomer ID 4471 account #\n000123456789": "First Bank; Customer ID 4471 account; …", "First Bank\nCustomer ID 4471 Acct #\n000123456789": "First Bank; Customer ID 4471 Acct; …",
+        "First Bank\nCustomer: Jo Birch, account:\n000123456789": "First Bank; Customer: Jo Birch, account:; …", "First Bank\nCustomer: Jo Birch, Acct:\n000123456789": "First Bank; Customer: Jo Birch, Acct:; …",
+        "First Bank statement\nCustomer # account #\n4471 000123456789": "First Bank statement; Customer # account; …", "First Bank statement\nCustomer # Acct #\n4471 000123456789": "First Bank statement; Customer # Acct; …",
+        "First Bank\nCustomer: Jo Birch, checking account\n000123456789": "First Bank; Customer: Jo Birch, checking account; …", "First Bank\nCustomer: Jo Birch, checking Acct\n000123456789": "First Bank; Customer: Jo Birch, checking Acct; …",
+        "First Bank\nInvoice no. 88, pay to account:\n000123456789": "First Bank; Invoice no. 88, pay to account:; …", "First Bank\nInvoice no. 88, pay to Acct:\n000123456789": "First Bank; Invoice no. 88, pay to Acct:; …",
+        "First Bank\nCustomer ID 4471 Account number\n000123456789": "First Bank; Customer ID 4471 Account number; …",
+        "First Bank\nRouting number\nAccount number\nAccount type\n021000021\n000123456789\nChecking": "First Bank; Routing number; Account number; Account type; …; …; Checking",
+        "Routing number Account number Type\n021000021 000123456789 Checking": "Routing number Account number Type; … … Checking",
+        "Bank account numbers: 000123456, 000123457": "Bank account numbers: …, …",
+        "RTN 021000021": "RTN …", "ABA no.: 021000021": "ABA no.: …", "Routing number\n021000021": "Routing number; …",
+        "First Bank\nAcct #: 0001-2345-6789": "First Bank; Acct #: …", "Savings\nAccount number\n000123": "Savings; Account number; …", "bank_account: 2012 34 5678": "bank_account: …",
+        "Checking account no. 1234 5678 9012 34567": "Checking account no. …", "Deposit to account number (checking): 000123456789": "Deposit to account number (checking): …"}
+    TABLES = {"Name,SSN;Jo Birch,123456789;Al Moss,987654321": "Name | SSN; Jo Birch | …; Al Moss | …", "SSN,123-45-6789": "SSN | …", "Tax ID,Jo;123456789,x": "Tax ID | Jo; … | x",
+              "Bank,Routing,Account;First,021000021,000123456789": "Bank | Routing | Account; First | … | …", "Invoice,Tax ID;555666777,123456789": "Invoice | Tax ID; … | …",
+              "Name,ein;Alder,12-3456789": "Name | ein; Alder | …",
+              "Name,Phone,SSN;Jo,,123456789;,,987654321": "Name | Phone | SSN; Jo | | …; | | …", "Name,SSN,Note;Jo,123456789,;Al,987654321,x": "Name | SSN | Note; Jo | …; Al | … | x", "One,Two;SSN,Name;123456789,Jo": "One | Two; SSN | Name; … | Jo", "SSN,987,65,4321": "SSN | …"}
+    DIGITS = "987|8765|5678|54321|9 8 7|3 2 1|3 4 5|4321|123.?45|6789|3456|021000021|000123|0001"
+
+    def test_tax_and_bank_numbers_are_left_out(self):
+        texts = {**self.TAXES, **self.BANKS}
+        for i, text in enumerate(texts):
+            self.put(f"t{i:02}.txt", text)
+        self.run_tool("init")
+        for i, want in enumerate(texts.values()):
+            with self.subTest(want):
+                self.assertEqual("; ".join(self.state()["files"][f"t{i:02}.txt"]["head"]), want)
+        self.assertNotRegex(self.index() + self.words(), self.DIGITS)
+
+    PLAIN = {"Jo SSN.txt": "987-65-4321", "SSNs.txt": "Jo 987-65-4321\nAl 987 65 4322", "EIN letter.txt": "Alder LLC\n12-3456789", "bank account.txt": "First Bank\n021000021\n000123456789", "jo_ein.txt": "12-3456789", "W2-jo.md": "---\ntitle: Jo 987-65-4321\n---\n",
+             "January.txt": "Jo Birch\nAccount number\n000123456789\n" + "Elm Street\n" * 15 + "Total deposits", "late.txt": "Jo Birch 987654321\n" + "Elm Street\n" * 15 + "Form W-9"}
+
+    def test_the_name_of_the_file_and_all_that_we_read_of_it_tell_what_its_numbers_are(self):
+        for name, text in self.PLAIN.items():
+            self.put(name, text)
+        self.pdf("W-2 2025 Jo Birch", [(130, 738, "987-65-4321"), (45, 703, "12-3456789"), (330, 703, "52000.00"), (45, 603, "Jo Birch")])
+        self.put("Jo SSN/notes.txt", "Part 123-45-6789"), self.put("notes.txt", "Al 123-45-6789")  # the name of a folder doesn't count
+        self.run_tool("init")
+        self.assertIn("* […](Jo%20SSN.txt)\n", self.index())
+        self.assertIn("* [Jo …](W2-jo.md)\n", self.index())
+        self.assertIn("* [Al 123-45-6789](notes.txt)\n", self.index())
+        self.assertIn("* [Part 123-45-6789](notes.txt)\n", self.index("Jo SSN"))
+        files = self.state()["files"]
+        for name in ("notes.txt", "Jo SSN/notes.txt"):
+            files.pop(name)
+        self.assertNotRegex(json.dumps([e["head"] for e in files.values()]) + self.index().replace("Al 123-45-6789", ""), self.DIGITS)
+
+    def test_a_file_that_gets_such_a_name_loses_its_number(self):
+        self.put("notes.txt", "987-65-4321"), self.put("a.md", "---\ntitle: Jo 987-65-4321\n---\n"), self.put("c.md", "---\ntitle: Mia 987-65-4321\n---\n"), self.put("b.txt", "Al 987-65-4321"), self.run_tool("init"), self.run_tool("describe", "b.txt", "Al's number, 987-65-4321")
+        self.move("notes.txt", "Jo SSN.txt"), self.move("a.md", "Jo W-9.md"), self.move("c.md", "Mia SSN.txt"), self.move("b.txt", "Al SSN.txt"), self.run_tool("update")
+        self.assertIn("* [Al's number, 987-65-4321](Al%20SSN.txt)\n* […](Jo%20SSN.txt)\n* [Jo …](Jo%20W-9.md)\n* [Mia …](Mia%20SSN.txt)\n", self.index())
+        self.assertEqual((self.index() + self.words()).count("987"), 2)
+
+    def test_so_are_those_in_a_table(self):
+        for i, table in enumerate(self.TABLES):
+            self.put(f"t{i}.html", "<table>" + "".join("<tr>" + "".join(f"<td>{c}</td>" for c in row.split(",")) + "</tr>" for row in table.split(";")) + "</table>")
+        self.put("a.csv", "SSN,123-45-6789")
+        self.run_tool("init")
+        for i, want in enumerate(self.TABLES.values()):
+            with self.subTest(want):
+                self.assertIn(f"* [{want}](t{i}.html)", self.index())
+        self.assertIn("* [SSN](a.csv)", self.index())
+        self.assertNotRegex(self.index() + self.words(), self.DIGITS)
+
+    def test_and_those_in_the_header_of_a_note(self):
+        self.put("a.md", "---\ntitle: SSN 987-65-4321 Jo Birch\n---\n"), self.put("b.md", "---\ntitle: Jo Birch 987-65-4321\ndescription: EIN of the firm is 12-3456789\n---\n# Form W-9\n")
+        self.put("c.md", "---\ntitle: Jo Birch 987-65-4321\n---\n# Form W-9\n")
+        self.run_tool("init")
+        self.assertIn("* [SSN … Jo Birch](a.md)\n* [Jo Birch …](b.md) - EIN of the firm is …\n* [Jo Birch …](c.md)\n", self.index())
+        self.assertNotRegex(self.index() + self.words(), self.DIGITS)
+
+    def test_numbers_that_look_like_them_stay(self):
+        fine = ["Invoice 123456789", "Order 12-3456789", "Call 212-555-0147", "Springfield 62704-1234", "Customer account 4471 invoice 88", "Form W-2 for Jo, SSN XXX-XX-6789", "1099-NEC 2025", "Part 123-45-6789",
+                "Form W-9 invoice 123456789", "Tax ID on request, order no. 123456789", "Ein Angebot 12-3456789", "Form 1099-NEC Call 212-555-0147, Springfield 62704-1234", "First Bank account 2025-01-15 statement", "Savings account 2024-2025", "Bank account 12 2025", "Bank account 20251231", "Customer: Jo, SSN\nClaim 987654321", "Form W-9\nInvoice no. 555666777, order # 555666778\nCustomer ID: 555666779",
+                "First Bank account\nInvoice no. 555666777, order # 555666778\nCustomer ID: 5556667\nTracking 1Z999AA10123456784", "First Bank account\n1/15 4471 01/31/2025 4471 1,250,000.00 $1250000 US$1250000 1250000.00 USD 1250000 or 1250000 € for 4471", "First Bank account\n31.12.2025 01-15-2025 2024 - 2025",
+                "First Bank account\n+1 212 555 0147, +44 20 7946 0958, 212 555 0147, (212)555-0147, 1-212-555-0147", "Form 1040\nSold for $125000000, 125000000.00 or USD 125,000,000",
+                "First Bank\nAccount number\nCall 212-555-0147 or (212) 555-0147\n212-555-0147\n2025-12-31\nSpringfield 62704-1234", "Form W-9 from 192.168.10.1234 and 192.168.1.20", "Form W-9, version 2.987.65.4321 or 987.65.4321.1", "Form W-2 months 1 2 3 4 5 6 7 8 9 10 11 12", "Bank account? Call 212-555-0147",
+                "Customer account 44710023", "The riverbank\nAccount of the flood, page 1987654", "Alder food bank\nVolunteer account 44710023", "Foodbank, Databank and SnowBank\nAccount 44710023", "Bank holiday\nCustomer account 44710023", "Our social evening\nTicket 123456789", "A/C repair, 1 year of service\nUnit 44710023, part 123-45-6789, model 555666777\nOrder 12-3456789", "Form W-9, order 12-3456789, claim no. 302-1234567-1234567", "Invoice 123-45-6789", "Savings account 1250000.00", "The bank was built in 1987654"]
+        for i, text in enumerate(fine):
+            self.put(f"f{i:02}.txt", text)
+        self.run_tool("init")
+        for i, text in enumerate(fine):
+            with self.subTest(text):
+                self.assertEqual("\n".join(self.state()["files"][f"f{i:02}.txt"]["head"]), text)
+
+    @unittest.skipUnless(shutil.which("pdftotext"), "needs pdftotext")
+    def test_pages_whose_labels_and_values_stand_in_columns(self):
+        """pdftotext can give all the labels first and then all the values."""
+        pages = {"letter": (10, ["Routing number", "Account number", "Account type"], ["021000021", "000123456789", "Checking"]), "sheet": (10, ["Name", "Social security number", "Phone"], ["Jo Birch", "987654321", "212-555-0147"])}
+        for name, (gap, labels, values) in pages.items():
+            self.pdf(name, [(40, 750, "First Bank")] + [(x, 730 - gap * i, t) for x, side in ((40, labels), (160, values)) for i, t in enumerate(side)])
+        self.pdf("row", [(40, 750, "First Bank"), (40, 730, "Routing number"), (110, 730, "Account number"), (40, 715, "021000021"), (110, 715, "000123456789")])
+        self.run_tool("init")
+        for name in ("letter", "sheet", "row"):
+            head = self.state()["files"][name + ".pdf"]["head"]
+            self.assertIn("…", " ".join(head), name)
+        self.assertIn("212-555-0147", " ".join(self.state()["files"]["sheet.pdf"]["head"]))  # on a line of its own or not: each pdftotext has its own way
+        self.assertNotRegex(self.index() + self.words(), self.DIGITS)
+
+    def pdf(self, name, texts):
+        page = "BT /F1 9 Tf " + " ".join(f"1 0 0 1 {x} {y} Tm ({t}) Tj" for x, y, t in texts) + " ET"
+        parts = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+                 f"<</Length {len(page)}>>stream\n{page}\nendstream", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+        self.put(name + ".pdf", "%PDF-1.4\n" + "".join(f"{i} 0 obj\n{x}\nendobj\n" for i, x in enumerate(parts, 1)) + "trailer<</Size 6/Root 1 0 R>>\n%%EOF")
+
+    def test_a_number_that_a_person_puts_back_stays(self):
+        iban = "Invoice 7 DE89 3704 0044 0532 0130 00"
+        self.put("a.txt", self.W9), self.put("b.txt", iban), self.put("sub/c.txt", self.W9 + " C"), self.run_tool("init")
+
+        def put_back():
+            for d in {p.parent for p in self.root.rglob("index.md")}:
+                f = d / "index.md"
+                f.write_text(f.read_text("utf-8").replace("Form W-9 SSN: … Jo Birch", self.W9).replace("Invoice 7 IBAN …", iban), "utf-8")
+        put_back()
+        for _ in range(2):
+            self.run_tool("update")
+            self.assertIn(f"* [{self.W9}](a.txt)\n* [{iban}](b.txt)\n", self.index())
+            self.assertIn(f"* [{self.W9} C](c.txt)\n", self.index("sub"))
+        self.put("other/d.txt", self.W9 + " D"), self.run_tool("update"), put_back(), self.move("other", "moved"), self.run_tool("update")
+        self.assertIn(f"* [{self.W9} D](d.txt)\n", self.index("moved"))
+
+    def test_an_account_that_a_person_put_back_before_an_update_of_this_tool_stays(self):
+        iban = "Invoice 7 DE89 3704 0044 0532 0130 00"
+        self.put("b.txt", iban), self.run_tool("init")
+        (self.root / "index.md").write_text(self.index().replace("Invoice 7 IBAN …", iban), "utf-8"), self.run_tool("update")
+        f = self.root / ".archiver/state.json.gz"
+        f.write_bytes(gzip.compress(json.dumps({**self.state(), "reader": 2}).encode())), self.run_tool("update")
+        self.assertIn(f"* [{iban}](b.txt)\n", self.index())
+
+    def test_a_file_is_still_found_by_such_a_number(self):
+        self.put("w9.txt", "Form W-9 SSN: 123-45-6789 Jo Birch"), self.run_tool("init")
+        self.assertIn("w9.txt", self.run_tool("find", "123-45-6789"))
+
+    def test_long_runs_of_digits_take_no_time(self):
+        t = tool()
+        for text in ("1234 5 " * 30_000, "SSN W-9 bank account " + "1" * 200_000, "SSN W-9 bank account " + "1 " * 100_000, "SSN account routing " * 10_000, "bank account: 12 34 " * 10_000, "123-45-" * 30_000, "SSN | account | 1\n" * 11_000, "SSN " * 25_000 + "| b\n" + "1 | 2\n" * 16_000, "SSN account number bank\n1\n" * 8_000,
+                     "SSN\n" + "123456789\n" * 20_000, "W-9 " + "1 " * 100_000, "SSN account number bank\n" + "123456789 " * 20_000,
+                     "SSN bank account " + " " * 200_000, "SSN bank account order" + " " * 200_000 + "1", "SSN bank account " + "1,234" * 40_000, "SSN bank account " + "100 " * 50_000, "SSN bank account order " + "no. " * 50_000, "SSN bank account " + "20-" * 60_000, "SSN bank account " + "$1." * 60_000, "SSN bank account " + "DE89 3704 " * 20_000):
+            start = time.monotonic()
+            t.blank(text)
+            self.assertLess(time.monotonic() - start, 2, text[:30])
+
+    def as_before(self):
+        """Bring the map up to date the way 0.2.0 did, which left these numbers in."""
+        for p in self.root.rglob("*.*"):
+            if p.is_file() and ".archiver" not in p.parts and p.name != "index.md":  # old enough to be taken as unchanged by their stamp alone
+                os.utime(p, ns=(time.time_ns(), time.time_ns() - 60_000_000_000))
+        t = tool()
+        with unittest.mock.patch.object(t, "blank", lambda s, *_: s), unittest.mock.patch.object(t, "READER", 2), t.lock(self.root):
+            f = t.Folder(self.root, writing=True)
+            for e in f.state["files"].values():
+                e.pop("stamp")  # read every file again
+            f.load(), f.save()
+        self.assertEqual(self.state()["reader"], 2)
+
+    W9 = "Form W-9 SSN: 987-65-4321 Jo Birch"
+
+    def test_the_lists_of_an_earlier_version_are_corrected(self):
+        self.put("b.txt", self.W9 + " B"), self.run_tool("init"), self.run_tool("describe", "b.txt", "W-9 of Jo", "her SSN is 987-65-4321")
+        self.put("a.txt", self.W9), self.put("c.txt", self.W9 + " C"), self.put("d.md", "---\ntitle: SSN 987-65-4321\ndescription: Jo\n---\n")
+        self.put("gone.md", "---\ntitle: SSN 987-65-4321 gone\n---\n"), self.put("e.txt", "Notes")
+        self.as_before()
+        page = self.root / "index.md"
+        page.write_text(self.index().replace(f"[{self.W9} C](c.txt)", "[Jo, 987-65-4321](c.txt) - mine"), "utf-8")
+        (self.root / "gone.md").unlink(), self.as_before()
+        self.assertIn(f"* [{self.W9}](a.txt)", self.index())
+        self.assertIn("987", self.state()["gone"]["gone.md"]["title"])
+        self.assertEqual(self.run_tool("update").count("a.txt"), 1)  # still new, and nothing else is said about it
+        self.assertIn("* [Form W-9 SSN: … Jo Birch](a.txt)\n* [W-9 of Jo](b.txt) - her SSN is 987-65-4321\n* [Jo, 987-65-4321](c.txt) - mine\n* [SSN …](d.md) - Jo\n* [Notes](e.txt)\n", self.index())
+        state = self.state()
+        self.assertEqual((state["reader"], state["gone"]["gone.md"]["title"]), (3, "SSN … gone"))
+        for name in ("a.txt", "b.txt", "c.txt", "d.md"):
+            self.assertNotIn("987", json.dumps([state["files"][name]["head"], state["files"][name].get("shown")]), name)
+
+    def test_a_number_that_was_taken_out_of_a_file_is_not_left_in_the_records(self):
+        """0.2.0 kept the line before the last one too."""
+        self.put("a.txt", self.W9), self.put("b.txt", "Notes"), self.run_tool("init"), self.as_before(), self.put("a.txt", "Nothing private now"), self.as_before()
+        self.assertIn("987", self.state()["files"]["a.txt"]["was"])
+        self.run_tool("update")
+        self.assertIn("* [Nothing private now](a.txt)\n", self.index())
+        self.assertNotIn("987", self.words())
+
+    def test_also_where_only_the_name_or_a_later_line_tells(self):
+        self.run_tool("init")
+        for name, text in {**self.PLAIN, "Al SSN.txt": "Al 987-65-4321"}.items():
+            self.put(name, text)
+        self.as_before()
+        page = self.root / "index.md"
+        self.assertRegex(self.index(), "987-65-4321.*Jo%20SSN")
+        page.write_text(self.index().replace("[Al 987-65-4321]", "[Al, 987-65-4321]"), "utf-8")
+        self.run_tool("update")
+        self.assertIn("* [Al, 987-65-4321](Al%20SSN.txt)\n", self.index())
+        self.assertIn("* [Jo …](W2-jo.md)\n", self.index())
+        self.assertNotRegex((self.index() + self.words()).replace("Al, 987-65-4321", ""), self.DIGITS)
+        before = self.index()
+        self.assertEqual(self.run_tool("update").strip(), "Up to date: 9 files in 1 folder.")
+        self.assertEqual(self.index(), before)
+
+    def test_also_for_a_file_that_moved_or_cannot_be_read_now(self):
+        self.run_tool("init"), self.put("a.md", "---\ntitle: SSN 987-65-4321\n---\n"), self.put("b.txt", self.W9), self.put("c.txt", self.W9 + " C"), self.as_before()
+        self.move("a.md", "sub/a.md")
+        t = tool()
+        real = t.digest, t.online
+
+        def digest(path, st):
+            if path.endswith("b.txt"):
+                raise PermissionError
+            return real[0](path, st)
+        with unittest.mock.patch.object(t, "digest", digest), unittest.mock.patch.object(t, "online", lambda st: st.st_size == len(self.W9) + 2), t.lock(self.root):
+            f = t.Folder(self.root, writing=True)
+            f.load(), f.save()
+        self.assertIn("* [SSN …](a.md)", self.index("sub"))
+        self.assertIn("* [Form W-9 SSN: … Jo Birch](b.txt)\n* [Form W-9 SSN: … Jo Birch C](c.txt)", self.index())
+        self.assertNotIn("987", self.index() + self.index("sub") + self.words())
+
+    def test_a_line_that_came_before_its_file_is_corrected_when_the_file_is_here(self):
+        """A sync service can bring an index before the files. Our own lines in it then looked typed."""
+        long = self.W9 + " and then as many other words as it takes to make the script cut off the line it makes of them"
+        self.put("x.txt", "x"), self.run_tool("init"), self.put("a.txt", self.W9), self.put("b.txt", long), self.put("c.txt", self.W9 + " C"), self.as_before()
+        page = self.index().replace(f"[{self.W9} C]", "[Jo, SSN 987-65-4321]")
+        self.assertIn("...](b.txt)", page)
+        for n in "abc":
+            (self.root / f"{n}.txt").unlink()
+        self.run_tool("undo", "--all"), self.run_tool("init"), (self.root / "index.md").write_text(page, "utf-8"), self.as_before()
+        self.assertRegex(self.index(), r"(?s)# Not here yet.*987-65-4321.*987.*987")
+        self.put("a.txt", self.W9), self.as_before()  # one arrives before the upgrade, two after it
+        self.run_tool("update"), self.put("b.txt", long), self.put("c.txt", self.W9 + " C"), self.run_tool("update")
+        self.assertIn("* [Form W-9 SSN: … Jo Birch](a.txt)\n* [Form W-9 SSN: … Jo Birch and then", self.index())
+        self.assertIn("* [Jo, SSN 987-65-4321](c.txt)", self.index())  # somebody's own words
+        self.assertEqual(len(re.findall("987", self.index() + self.words())), 2)
+
+    def test_the_lines_of_an_index_without_records_are_corrected_too(self):
+        words = "and many other words " * 5
+        self.run_tool("init"), self.put("a.txt", self.W9), self.put("b.txt", f"Jo Birch 987-65-4321\n{words}\nForm W-9"), self.put("c.txt", f"Jo Birch 987-65-4321\n" + f"{words}\n" * 15 + "Form W-9")
+        self.put("d.md", "---\ntitle: Jo Birch 987-65-4321\ndescription: and 987-65-4322\n---\n# Form W-9"), self.put("Jo SSN.md", "---\ntitle: Jo Birch 987-65-4321\n---\n"), self.put("e.md", "---\ntitle: Jo Birch 987-65-4321\n---\n# Form W-9"), self.as_before()
+        page = self.root / "index.md"
+        page.write_text(self.index().replace("[Jo Birch 987-65-4321](e.md)", "[Jo Birch, 987-65-4321](e.md)"), "utf-8")
+        (self.root / ".archiver/state.json.gz").unlink(), self.run_tool("update")
+        self.assertIn("* [Form W-9 SSN: … Jo Birch](a.txt)\n* [Jo Birch …; and many", self.index())  # the word that tells can stand below what the line has
+        self.assertIn("* [Jo Birch …](d.md) - and …\n* [Jo Birch, 987-65-4321](e.md)\n", self.index())  # the second is somebody's own words
+        self.assertIn("* [Jo Birch …](Jo%20SSN.md)\n", self.index())
+        self.assertNotIn("987", (self.index() + self.words()).replace("Jo Birch, 987-65-4321", ""))
 
     def test_ordinary_numbers_are_listed(self):
         for i, text in enumerate(self.FINE):

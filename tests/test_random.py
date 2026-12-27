@@ -3,7 +3,9 @@
 More runs: python3 tests/test_random.py 500, or from one number to another: python3 tests/test_random.py 500 1000"""
 import argparse
 import contextlib
+import gzip
 import io
+import json
 import pathlib
 import random
 import re
@@ -255,6 +257,78 @@ class RandomEdits(Case):
     def test_forty_random_histories(self):
         for seed in range(40):
             self.assertEqual(play(seed), [])
+
+
+class RandomForms(Case):
+    """Papers in which labels, numbers and other words stand in any order. Private numbers have only the digits 5 to 9 and nothing else has them, so a single one that gets through is seen."""
+    TAX = ["SSN", "SSN:", "SS#", "SS No.", "S.S.N.", "Social security number", "Employee's social security number", "Tax ID", "tax_id:", "Taxpayer identification number (TIN)", "PAYER'S TIN", "Recipient's identification number", "EIN:", "Employer I.D. number",
+           "Partner's identifying number", "SSN of customer:", "Form W-2", "Form 1040-SR", "Schedule K-1"]
+    ACCOUNT = ["Account", "account:", "Account #", "Account number", "Your account number is", "Acct", "Acct:", "Acct #", "Acct. no.", "Checking account", "bank_account", "Routing number", "ABA no.", "RTN", "A/C No."]
+    ORDER = ["Invoice number", "Order no.", "Customer:", "Customer ID", "Claim number", "Policy #", "Reference", "Case no.", "Tracking -"]
+    WORDS = ["Jo Birch", "Customer: Jo Birch,", "Name", "Phone", "Amount due", "……", "Checking", "Savings", "for direct deposit:", "(spouse:", "Thank you", "is", "wire", "Invoice 44", "Case no. 4412", "HO-44-B"]
+    ORDINARY = ["4412", "44", "1", "2024", "12 2024", "200", "$1,200.00", "41,000.00", "1200000.00", "USD 120.00", "212-333-0144", "(212) 333-0144", "+1 212 333 0144", "2024-12-31", "12/31/2024", "20241231", "2023-2024", "10012-1234"]
+    FORMS = ["###-##-####", "### ## ####", "###.##.####", "### – ## – ####", "##-#######", "## #######", "#########", "# # # # # # # # #", "# | # | # | # | # | # | # | # | #", "# # # - # # - # # # #", "###-###-###"]
+    ACCOUNTS = ["######", "#########", "############", "#################", "####-####-####", "#### #### #### ####", "### ########", "#-######-#", "#### - ####"]
+
+    def test_no_private_number_gets_through(self):
+        r = random.Random(1)
+        digits = lambda form: re.sub("#", lambda m: r.choice("56789"), form)
+        for _ in range(12_000):
+            tax, bank = r.choice([(1, 0), (0, 1), (1, 1)])
+            labels = [x for has, kind in ((tax, self.TAX), (bank, self.ACCOUNT)) if has for x in r.sample(kind, r.randint(1, 3))] + ["First Bank"] * (bank and not (tax and r.random() < 0.5))
+            numbers = [digits(r.choice(self.FORMS * tax + (self.ACCOUNTS + ["#########"]) * bank)) for _ in range(r.randint(1, 4))]
+            others, values = r.sample(self.ORDER + self.WORDS, r.randint(0, 6)), r.sample(self.ORDINARY, r.randint(0, 4))
+            parts = [labels + others, numbers + values]
+            for x in parts:
+                r.shuffle(x)
+            how = r.randrange(4)
+            if how == 0:  # anything anywhere
+                parts = sum(parts, [])
+                r.shuffle(parts)
+                lines = [[]]
+                for x in parts:
+                    lines += [[]] if r.random() < 0.4 else []
+                    lines[-1].append(x)
+            elif how == 1:  # one stack above the other
+                lines = [[x] for part in r.sample(parts, 2) for x in part]
+            elif how == 2:  # a table, with empty cells
+                rows = [parts[0]] + [r.sample(parts[1] + [""] * len(parts[0]), len(parts[0]) + len(parts[1])) for _ in range(r.randint(1, 3))]
+                lines = [parts[1]] * (r.random() < 0.2) + rows
+            else:  # one line of labels, one of numbers, in either order
+                lines = r.sample(parts, 2)
+            gap = r.choice([" ", "  ", ", ", ",", " | ", " / ", "; "])
+            for line in lines:
+                for i in range(len(line) - 1, 0, -1):
+                    if line[i - 1] in self.ORDER and re.search("[5-9]", line[i]) and not re.fullmatch(r"\d{3}( – |[ .-])\d\d\1\d{4}", line[i]):
+                        line.insert(i, "Jo")  # right after such a word a number may stay, except an SSN
+            text = "\n".join(T.tidy(gap.join(x)).strip(" #*-") for x in lines)  # as `head` gives them
+            self.assertNotRegex(T.blank(text), "[5-9]", text)
+
+    def test_nor_when_only_the_name_or_a_later_line_tells(self):
+        r = random.Random(3)
+        for i in range(400):
+            bank = r.random() < 0.5
+            tells = r.choice(["bank account", "Citibank account", "Checking acct"] if bank else ["Jo SSN", "W-2 2024", "EIN of Jo", "1040-SR", "tax_id"])
+            lines = ["".join(r.choice("56789") if c == "#" else c for c in r.choice(self.ACCOUNTS if bank else self.FORMS)) for _ in range(r.randint(1, 3))]
+            lines += r.sample(["Jo Birch", "Elm Street", "Springfield 10012-1234", "Call 212-333-0144", "2024-12-31", "$1,200.00"], r.randint(0, 3))
+            r.shuffle(lines)
+            late = r.random() < 0.5
+            self.put(f"{i} notes.txt" if late else f"{i % 5} {tells} {'abcd'[i // 5 % 4] * (i // 20 + 1)}.txt", "\n".join(lines + ["Elm Street"] * 12 * late + [tells] * late))
+        self.run_tool("init")
+        for p, e in json.loads(gzip.decompress((self.root / ".archiver/state.json.gz").read_bytes()))["files"].items():
+            self.assertNotRegex("\n".join([*e["head"], e["shown"]]), "[5-9]", p)
+        self.assertNotRegex(re.sub(r"\]\(.*", "", self.index()), "[5-9]")
+
+    def test_the_numbers_of_other_things_stay(self):
+        r = random.Random(2)
+        for _ in range(4_000):
+            parts = r.sample(self.ORDINARY + self.WORDS + [f"{x} {n}" for x in self.ORDER for n in ("555666777", "55-5666777")], r.randint(3, 9)) + ["Form W-2 of First Bank, account"]
+            r.shuffle(parts)
+            text = "\n".join(T.tidy(x).strip(" #*-") for x in r.choice([", ", "; ", " and ", "\n"]).join(parts).split("\n"))
+            self.assertEqual(T.blank(text), text)
+        for _ in range(4_000):  # a paper about neither
+            text = " ".join(r.sample(self.ORDER + self.ORDINARY + ["555666777", "555-66-7777", "55-5666777", "Jo Birch", "Customer account"], 6))
+            self.assertEqual(T.blank(text), text)
 
 
 if __name__ == "__main__":

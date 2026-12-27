@@ -88,7 +88,7 @@ BIG = 50_000_000
 DEPTH = 20_000_000  # how far into a file we read its text
 PATIENCE, PDF_PATIENCE = 30, 30  # seconds of work for one file, and for all the PDFs in it
 COLUMNS, CELL_SIZE = 16_384, 32_767  # what Excel allows
-READER = 2  # goes up when files read differently than before; then those in AGAIN are read once more
+READER = 3  # goes up when files read differently than before; then those in AGAIN are read once more
 # Text like this is never copied into an index or our records.
 SECRET_NAME = re.compile(r"(?i)secret(?!ar)|credential|passw|api.?key|^id_(rsa|dsa|ecdsa|ed25519)$|\.(pem|p12|pfx|ppk|kdbx|jks|keystore|env)$")
 PASSWORD = r"password|passwd|passphrase|passcode|passwort|kennwort|mot de passe|contraseña|\bsenha\b"
@@ -110,7 +110,33 @@ CARD_WORD = re.compile(r"(?i)\b(visa|master ?card|maestro|amex|american express|
 CARD = re.compile(r"(?<![\w.,/+-])(?<!\d[ \u00a0\u202f])(?:[3-6]\d{3}|2[2-7]\d\d)(?:([ \u00a0\u202f.-])(?:\d{4}(?:\1\d{4}){2}(?:\1\d{1,3})?|\d{6}\1\d{4,5})|\d{9,15})(?![ \u00a0\u202f.-]?\d(?!\d?/)|\w)")
 CARD_CODE = re.compile(r"(?i)\bcvv2?\b\W*\d{3,4}\b|\bcvc2?\b\W*\d{3}\b")
 IBAN = re.compile(r"\b[A-Z]{2}\d\d(?:[ \u00a0]?[A-Z0-9]{4}){2,7}(?:[ \u00a0]?[A-Z0-9]{1,3})?\b")
-NUMBERED = re.compile(r"(?i)\b(order|invoice|tracking|shipment|parcel|reference|ref|serial|customer|policy|claim|case)\b[^\n]{0,20}$")  # what else has long numbers
+OTHER = r"\b(?:order|invoice|tracking|shipment|parcel|reference|ref|serial|customer|policy|claim|case)\b"  # what else has long numbers
+NUMBERED = re.compile(rf"(?i){OTHER}[^\n]{{0,20}}$")
+# Tax and bank numbers of the United States, and the words that tell them from other numbers. A small "ein" or "tin" can be a word like any other.
+FROM, TO, DASH = r"(?<![^\W_])", r"(?![^\W_])", "[-‐‑–−]"  # words may be joined_like_this
+TAX_ID = rf"""{FROM}(?: ssns? | s\.[ ]?s\.(?:[ ]?n\b\.?|(?=[ ]?(?:\#|nos?\b|number))) | ss(?=[ ]?(?:[\#:]|nos?\b|number|\n|\Z)) | itins? | (?-i:F?EINs?|TINs?) | (?:f?ein|tin)(?=[ ]*(?:[:#|\n]|\Z)) | soc(?:ial|\.)?[ _-]?sec(?:urity|\.)?
+    | tax[ _-]?payer(?:['’]?s)? | identifying[ _](?:number|no) | (?:tax | (?:fed(?:eral)?|employer|payer|recipient)(?:['’]?s)?(?:[ _](?:fed(?:eral)?|tax))?)[ _-]?(?:i\.?d\.?s?|identif[a-z]+) ){TO}"""
+TAX_FORM = rf"(?:{FROM}|(?<=form))(?:w[-‐‑–]?(?:2[cg]?|4|9)|k[-‐‑–]1|(?<![$€£.,-])(?:1040|1065|1098|1099|1120|8879)(?![.,]?\d)(?:[-‐‑–]?[a-z]{{1,4}})?){TO}"
+TAX_WORD = re.compile(rf"(?ix) {TAX_ID} | {TAX_FORM} | {FROM}(?:ssn|(?-i:EIN))(?=\d) | {FROM}social(?=[ ]is{TO}|[ ]?:) | (?-i:[aA]ccountNumber)")
+OTHER_BANK = r"(?<!\bem)" + "".join(f"(?<!{x})(?<!{x} )" for x in ("river", "food", "data", "snow"))
+BANK_WORD = re.compile(rf"(?i){FROM}(?:[^\W\d_]*{OTHER_BANK}bank(?:s|ing|united)?(?![ _-]holiday)|credit[ _-]unions?|routing|deposits?|checking|savings|aba|rtn){TO}")
+ACCOUNT_WORD = re.compile(rf"(?i){FROM}(?:(?:account|acct)s?|a/c|routing|aba|rtn){TO}")
+# In a text with such words every number that can be private goes, wherever it stands: a PDF gives labels and numbers in any order. When in doubt it goes too.
+# Only LABELED and AMOUNT stay, and in a text about a bank also dates, phone numbers and postcodes, which can look like an account.
+JOIN = rf"(?:[ \u00a0]?{DASH}[ \u00a0]?|[ \u00a0])"  # between the parts of a number
+LIKE_SSN = rf"(?:(?:\d+{DASH})*\d{{3}}(?:{JOIN}\d\d{JOIN}|\.\d\d\.)\d{{4}}(?!\d)|\d(?:[ \u00a0-]{{1,3}}\d(?!\d)){{8}})"  # or with one digit to a box
+LABELED = rf"""(?!(?:(?<=of[ ])|(?<=for[ ])|(?<=(?:of|or)[ ]\w{{3}}[ ]))customer[^\w\n]*\d){OTHER}(?:[ \u00a0#:.-]|(?:nos?|numbers?|ids?)\b)*(?!{LIKE_SSN})\d[^\W_]*(?:{DASH}\d+)*"""  # the SSN "of customer: ..." is not a customer's number, and some policy numbers are SSNs
+AMOUNT = r"[$€£¥][ ]?\d+ | (?<!\d)(?!0\d)\d+\.\d\d?(?!\.?\d)"
+REST = rf"(?:(?:{JOIN}|[ ]?[|/][ ]?)\d\d(?:{JOIN}|[ ]?[|/][ ]?)\d{{4}}|(?<!\d\.\d{{3}})\.\d\d\.\d{{4}}(?!\.\d))(?!\d)"  # of an SSN
+TAX_NUMBER = re.compile(rf"""(?ix) {TAX_ID}(?:[ ]?(?:id|nos?|number|[.\#]))*(?:[ ]?(?:/|&|\bor\b|\band\b)[ ]?{OTHER})+ | {LABELED} | {AMOUNT} | (?P<ours> (?<!\d)\d{{3}}{REST} | (?<!\d)(?:\d\d{JOIN}\d{{7}} | \d{{9}} | (?<!\d\.)\d\d\.\d{{7}}(?!\.\d))(?!\d) | (?<!\d)\d{{3}}(?:{JOIN}\d{{3}}(?!\d)){{2,}}(?:{REST})?
+    | {FROM}(?<![wk]{DASH})(?!{r"[ |]{1,3}".join("123456789")}[ |]{{1,3}}10)\d(?:[ \u00a0\n|‐‑–−-]{{1,3}}\d(?!\d)){{8,}})""")  # the last is a digit to a box, and not the months of a year
+YEAR, MONTH, DAY, AREA, MONEY = r"(?:19|20)\d\d", r"(?:0[1-9]|1[0-2])", r"(?:0[1-9]|[12]\d|3[01])", r"[2-9]\d\d", r"(?:[$€£¥]|(?-i:USD|EUR|GBP|CAD|AUD|NZD|CHF|JPY|CNY|INR|MXN)\b)"
+DATE_OR_PHONE = lambda gap: rf"(?:{YEAR}{gap}{MONTH}(?:{gap}{DAY})?|{YEAR}[ ]?{gap}[ ]?{YEAR}|(?:{DAY}{gap}){{1,2}}{YEAR}|(?:1{gap})?{AREA}{gap}{AREA}{gap}\d{{4}})"
+STAYS = rf"""(?: \d{{1,3}}(?:[.,]\d{{3}})+(?:(?:(?<=,\d{{3}})\.|(?<=\.\d{{3}}),)\d\d?(?!\d)|(?!{DASH}?\d|[ ](?!\d{{1,3}},\d{{3}}(?!\d)|\d+\.\d\d?(?!\d)|\d\d?/|{YEAR})\d)) | (?!0\d)\d+\.\d\d?(?!\.?\d) | \d{{1,8}}[ ]?{MONEY}(?![ ]?\d)
+    | (?:{YEAR}{MONTH}{DAY} | {YEAR}[/.]{MONTH}[/.]{DAY} | \d\d?\.\d\d?\.{YEAR} | \d\d?/(?:\d\d){{1,2}}(?:/(?:\d\d){{1,2}})? | {DATE_OR_PHONE(DASH)} | \d{{5}}{DASH}\d{{4}})(?!{DASH}?\d))"""
+BANK_NUMBER = re.compile(rf"""(?ix) {LABELED} | {AMOUNT} | {FROM}(?:{STAYS} | {MONEY}[ ]?\d{{1,8}}(?!\d)) | \({AREA}\)[ ]?{AREA}[ -]\d{{4}}
+    | {FROM}(?<!\d[ \u00a0-])(?<!\d{DASH}[ ])(?<!\d[ ]{DASH}[ ])(?:{DATE_OR_PHONE("[ -]")} | (?:1040|1065|1098|1099|1120|8879)[ ]{YEAR} | (?<=\+)(?!(?:[ -]?\d){{14}})\d{{1,3}}(?:[ -]\d{{2,8}}){{2,4}})(?!(?:{JOIN}|\.)?\d)
+    | (?P<ours> {FROM}\d+(?:{JOIN}(?:(?<=\d{DASH})|(?!{STAYS}|(?<=\d{{6}}[ ])\d{{6}}))\d+)*{TO})""")
 REASONS = "link, not followed|not indexed inside|has its own setup|could not be opened"  # what we say about places we don't enter
 ENTRY = re.compile(r"[*+-] \[(.+?)\]\((\S+?)\)(?: [-–—] (.*?))?\s*$")  # some editors change the bullets and dashes
 LINK = re.compile(r"\]\((<[^<>\n]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")  # in what people write
@@ -1071,7 +1097,7 @@ def text(path, size=DEPTH):
 
 def head(path):
     """The first readable lines of a file, or [] when it has no text we can get at."""
-    return [x for x in (tidy(x).strip(" #*-") for x in look(path, 4000, True)[0].splitlines()) if x][:12]
+    return [x for x in (tidy(x).strip(" #*-") for x in look(path, 4000, True)[0].splitlines()) if x]
 
 
 def header(path):
@@ -1083,6 +1109,11 @@ def header(path):
         if k and k[2].strip() not in {">", "|", ">-", "|-"}:
             out[k[1]] = k[2].strip().strip("\"'")
     return out
+
+
+def from_header(path, now, top):
+    """What a Markdown header says about its file, for our records."""
+    return {"title": top.get("title") or stem(path), "note": top.get("description", ""), "at": now, "by": "header"} if top.get("title") or top.get("description") else {}
 
 
 def online(st):
@@ -1122,19 +1153,38 @@ def secret(text):
         return "listed by name only"
 
 
-def blank(text):
-    """A text without the numbers of bank accounts and cards. Ordinary invoices have them, so the rest of the text stays."""
-    def card(m):
-        fits = adds_up(re.sub(r"\D", "", m[0]))
-        return "…" if fits and CARD_WORD.search(text) or m[1] and (fits or not NUMBERED.search(text[:m.start()])) else m[0]
-
+def without_ibans(text):
+    """A text without the numbers of bank accounts elsewhere in the world."""
     def iban(m):
         rest = re.search(r"(?:\s[A-Z]+)*$", m[0])[0]  # the next words, such as BIC
         s = re.sub(r"\s", "", m[0][:len(m[0]) - len(rest)])
-        named = re.search(r"(?i)\biban\W*$", text[:m.start()])
+        named = re.search(r"(?i)\biban\W*$", text[max(0, m.start() - 50):m.start()])
         return ("…" if named else "IBAN …") + rest if named or int("".join(str(int(c, 36)) for c in s[4:] + s[:4])) % 97 == 1 else m[0]
 
-    return CARD.sub(card, IBAN.sub(iban, text))
+    return IBAN.sub(iban, text)
+
+
+def uncarded(text):
+    """A text without the numbers of cards and IBANs. Ordinary invoices have them, so the rest of the text stays."""
+    def card(m):
+        fits = adds_up(re.sub(r"\D", "", m[0]))
+        return "…" if fits and CARD_WORD.search(text) or m[1] and (fits or not NUMBERED.search(text[max(0, m.start() - 50):m.start()])) else m[0]
+
+    return CARD.sub(card, without_ibans(text))
+
+
+def blank(text, about=""):
+    """A text without the numbers of cards, bank accounts and people's taxes. It keeps its lines. What else we know about the file helps to tell what it is."""
+    text = without_ibans(text)
+    about = f"{text}\n{about}"
+    about += "\n" + re.sub(r"(?<=[a-z])(?=[A-Z])", " ", about)  # employeeSsn
+    tax = TAX_WORD.search(about)  # tax forms have a box for an account number, and no word for a bank
+    kinds = [TAX_NUMBER] * bool(tax) + [BANK_NUMBER] * bool(ACCOUNT_WORD.search(about) and (BANK_WORD.search(about) or tax))
+    out = list(text)
+    for m in itertools.chain(*(kind.finditer(text) for kind in kinds)):
+        if m["ours"] and len(re.findall(r"\d", m[0])) > 5:
+            out[m.start():m.end()] = re.sub(r"[^\n]", "\0", m[0])
+    return uncarded(re.sub("\0+", "…", "".join(out)))
 
 
 # ---------------------------------------------------------------- the folder
@@ -1146,6 +1196,10 @@ def parent(path):
 
 def name(path):
     return path.rstrip("/").rpartition("/")[2]
+
+
+def stem(path):
+    return os.path.splitext(name(path))[0]
 
 
 HIDDEN = re.compile("[\u034f\u115f\u1160\u2800\u3164\uffa0\ufe00-\ufe0f\U000e0100-\U000e01ef]")  # they print as nothing, whatever their category
@@ -1165,10 +1219,18 @@ def shown(path):
     return f'"{cut(clean(path))}"'
 
 
-def giveaway(e):
+def giveaway(e, about):
     """Whether our records of a file hold what they should not. Those of 0.1.0 can."""
-    s = "\n".join([*e.get("head", []), e.get("shown") or "", *([e.get("title") or "", e.get("note") or ""] if e.get("by") == "header" else [])])
-    return bool(secret(s)) or blank(s) != s
+    s = "\n".join([*e.get("head", []), e.get("shown") or "", e.get("was") or "", *([e.get("title") or "", e.get("note") or ""] if e.get("by") == "header" else [])])
+    return bool(secret(s)) or blank(s, about) != s
+
+
+def corrected(e, about):
+    """Take the numbers that `blank` knows out of our records of a file. What an agent or a person wrote stays."""
+    keys = ["title", "note"] if e.get("by") == "header" else []
+    texts = blank("\n".join([*(e.get(k) or "" for k in keys), *e.get("head", [])]), about).split("\n")
+    e.update(zip(keys, texts), head=[x for x in texts[len(keys):] if x])
+    e.pop("shown", None), e.pop("was", None)
 
 
 def plainly(path):
@@ -1279,6 +1341,7 @@ class Folder:
                 self.notes.append("The records were damaged. Rebuilt them from the indexes.")
         self.wrote = {x for v in self.state["indexes"].values() for x in v}  # fingerprints of indexes nobody has edited
         self.ran = self.state.get("ran", 0)
+        self.arrived, self.seen = set(), {}  # and what we read of files with numbers that `blank` leaves out
         self.bodies = {}  # the indexes as we last took them over
 
     def load(self):
@@ -1468,6 +1531,19 @@ class Folder:
             self.splits[d, body] = split_index(body, lambda line: self.agrees(d + target(line), *said(line)[:2]))
         return self.splits[d, body]
 
+    def copied(self, path, title, note):
+        """Whether a line is what 0.2.0 made of a file's first words or header, with numbers that `blank` leaves out now. Only for a line that can be that old: a person may have put the number back."""
+        lines, (about, top) = title.split("; "), self.seen.get(path, ("", {}))
+        *said, its = blank("\n".join([*lines, note]), f"{stem(path)}\n{about}").split("\n")
+        said = "; ".join(said)
+        if (said, its) == (title, note) or uncarded(title + "\n" + note) != title + "\n" + note:  # 0.2.0 knew cards and IBANs
+            return False
+        header = from_header(path, "", top)
+        if header or note:
+            return (said, its) == (tidy(header.get("title", "")), tidy(header.get("note", "")))
+        ours = auto_title(path, self.state["files"][path], self.common() - {*said.split("; ")})
+        return said == ours or said.endswith("...") and ours.startswith(said[:-3])
+
     def agrees(self, path, title, note):
         """Whether a line says no more than our records do."""
         e = self.state["files"].get(path)
@@ -1502,7 +1578,7 @@ class Folder:
                     continue
                 if path in files:
                     e = files[path]
-                    if self.agrees(path, title, note):
+                    if self.agrees(path, title, note) or path in self.arrived and self.copied(path, title, note):
                         continue
                     later = unfamiliar and e.get("stamp", [0, 0])[1] > written + 2_000_000_000
                     e.update(title=title, note=note, by="hand", at=e.get("at", "?") if flagged else "?" if later else e["hash"])
@@ -1523,13 +1599,23 @@ class Folder:
                 for p in [p for p, e in gone.items() if e.get("waiting") and parent(p) == d and p not in seen]:
                     del gone[p]  # somebody took the line out
 
+    def inherit(self, path, was):
+        """Give a file the description of another one."""
+        e = self.state["files"][path]
+        e.update({k: was[k] for k in ("title", "note", "at", "by") if k in was})
+        if e.get("by") == "header":  # nobody typed it, and the name of this file can tell that its number is private
+            corrected(e, "\n".join([stem(path), self.seen.get(path, ("", {}))[0]]))
+
     def sync(self):
         old, now, lost = self.state["files"], {}, self.state["gone"]
         new, changed, moved, unread = [], [], [], []
         last = self.state.get("ran", 0)
-        for e in lost.values() if self.stale else ():
-            for k in ("head", "shown", "was"):
-                e.pop(k, None)
+        # A word that tells can stand further down than our records go, so a file with any such number is read again.
+        leaks = {p for p, e in old.items() if giveaway(e, "SSN, bank account")} if self.stale else ()
+        for p in leaks:  # here and not only below: a file may be out of reach now, or have moved
+            corrected(old[p], stem(p))
+        for p, e in lost.items() if self.stale else ():
+            corrected(e, stem(p)), e.pop("head")
         for path, full in self.files.items():
             e = old.get(path)
             try:
@@ -1537,18 +1623,22 @@ class Folder:
                 if not stat.S_ISREG(st.st_mode):
                     continue
                 stamp = [st.st_size, st.st_mtime_ns, st.st_ctime_ns]
-                again = self.stale and (os.path.splitext(path)[1].lower() in AGAIN or e and giveaway(e))
+                again = self.stale and (os.path.splitext(path)[1].lower() in AGAIN or path in leaks)
                 # A file touched within seconds of our last look may have changed right after it.
                 if e and not again and e.get("stamp") == stamp and st.st_mtime_ns < last - 2_000_000_000 and self.closed(full, st) == (e.get("private") == "private"):
                     now[path] = e
                     continue
                 h = digest(full, st)
                 lines = head(full) if not online(st) else []
-                top = {k: blank(v) for k, v in header(full).items()} if path.lower().endswith(".md") and not online(st) else {}
+                top = header(full) if path.lower().endswith(".md") and not online(st) else {}
+                about, lines = "\n".join([stem(path), *lines]), lines[:12]
                 hide = self.private(full, st, lines)
-                lines = [x for x in blank("\n".join(lines)).split("\n") if x]
+                texts = blank("\n".join([*top.values(), *lines]), about).split("\n")  # together, because a word in one tells what a number in another is
+                top, lines = dict(zip(top, texts)), [x for x in texts[len(top):] if x]
                 if hide:  # a header is written to be listed, unless it gives the secret away itself
                     lines, top = [], {} if hide == "private" or any(SECRET_TEXT.search(x) or secret(x) and not SECRET_HINT.search(x) for x in top.values()) else top
+                if "…" in "".join(texts):
+                    self.seen[path] = about, top
             except Exception:
                 unread.append(path)
                 now[path] = e or {"hash": f"~unread:{path}", "head": []}
@@ -1572,13 +1662,14 @@ class Folder:
                         e.update(title=top.get("title") or pathlib.Path(path).stem, note=top.get("description", "")) if top else e.update(title="", note="")
                 now[path] = e
                 continue
-            now[path] = {"hash": h, "stamp": stamp, "head": lines, **({"private": hide} if hide else {"shown": e["shown"]} if e and e.get("shown") and not giveaway(e) else {})}
+            now[path] = {"hash": h, "stamp": stamp, "head": lines, **({"private": hide} if hide else {"shown": e["shown"]} if e and e.get("shown") else {})}
             if e and e.get("by") in {"agent", "hand"}:
                 now[path].update({k: e[k] for k in ("title", "note", "at", "by") if k in e})
-            elif top.get("title") or top.get("description"):
-                now[path].update(title=top.get("title") or pathlib.Path(path).stem, note=top.get("description", ""), at=h, by="header")
+            else:
+                now[path].update(from_header(path, h, top))
             (changed if e else new).append(path)
-        gone = [p for p in old if p not in now]
+        self.state["files"], gone = now, [p for p in old if p not in now]
+        self.arrived = {p for p in new if lost.get(p, {"hash": "~lost"})["hash"] == "~lost"}  # seen for the first time
         for p in gone:
             if old[p].get("title"):
                 lost[p] = {k: v for k, v in old[p].items() if k not in {"head", "shown", "was"}}
@@ -1593,23 +1684,24 @@ class Folder:
             source = path if path in lost else min(twins, key=lambda p: (name(p) != name(path), not ever[p].get("title")), default=None)
             if not source:
                 was = old.get(replaced.get(e["hash"]), {})  # put aside, and a new file took its name
-                e.update({k: was[k] for k in ("title", "note", "at", "by") if k in was})
+                self.inherit(path, was)
                 continue
             if source in twins:
                 twins.remove(source)
             before = lost.pop(source, None) or old.get(source, {})
             if before.get("title"):
-                e.update({k: before[k] for k in ("title", "note", "at", "by") if k in before})
+                self.inherit(path, before)
             if before.get("waiting") and e["stamp"][1] <= before["waiting"] + 2_000_000_000:
                 e["at"] = e["hash"]  # the line was written after the file, so it is about this version
             if source in gone:
                 gone.remove(source)
                 new.remove(path)
+                self.arrived.discard(path)
                 moved.append((source, path))
         for p in [p for p in gone if old[p].get("title") and not old[p]["hash"].startswith("~")]:  # another copy inherits the description
-            heir = next((e for e in now.values() if e["hash"] == old[p]["hash"] and not e.get("title")), None)
+            heir = next((x for x, e in now.items() if e["hash"] == old[p]["hash"] and not e.get("title")), None)
             if heir and not any(e["hash"] == old[p]["hash"] and e.get("title") for e in now.values()):
-                heir.update({k: old[p][k] for k in ("title", "note", "at", "by") if k in old[p]})
+                self.inherit(heir, old[p])
         for a, b in moved:  # a renamed folder keeps its purpose
             a, b = parent(a), parent(b)
             if a and b and a not in self.dirs and a in self.state["folders"]:
@@ -1617,7 +1709,13 @@ class Folder:
                 self.state["typed"] += [b] * (a in self.state["typed"])
         if unread:
             self.notes.append("Could not be read: " + ", ".join(map(shown, unread[:10])) + (f" and {len(unread) - 10} more" if len(unread) > 10 else ""))
-        self.state["files"], self.state["reader"] = now, READER
+        self.state["reader"] = READER
+        for p in now if self.stale else self.arrived:  # our own line, which looked typed because the index was here before the file
+            e = now[p]
+            if e.get("by") == "hand" and self.copied(p, e.get("title") or "", e.get("note") or ""):
+                for k in ("title", "note", "at", "by"):
+                    e.pop(k, None)
+                e.update(from_header(p, e["hash"], self.seen.get(p, ("", {}))[1]))
         self.state["ran"] = time.time_ns()
         today = os.environ.get("FOLDERS_TODAY") or dt.date.today().isoformat()
         due = [p for p, e in now.items() for d in re.findall(r"check after (\d{4}-\d\d-\d\d)", e.get("note", "")) if d < today]

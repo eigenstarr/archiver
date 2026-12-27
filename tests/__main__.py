@@ -16,6 +16,7 @@ def run(group):
     return group, subprocess.run([sys.executable, "-B", "-m", "unittest", group], cwd=here, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
+sys.stdout.reconfigure(errors="replace")  # a Windows console may not know a character of a failed test
 with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 2) as pool:
     results = list(pool.map(run, (sys.argv[1:] or groups) * int(os.environ.get("REPEAT", 1))))
 total = sum(int(n) for _, r in results for n in re.findall(r"^Ran (\d+) test", r.stderr, re.M))

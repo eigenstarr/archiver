@@ -911,7 +911,7 @@ class Upgrade(Case):
         page.write_text(self.index().replace("* [LEASE](a.docx)", "* [My lease](a.docx) - ask Bo"), "utf-8")
         self.run_tool("update")
         state, f = self.stored(), self.root / ".archiver/state.json.gz"
-        self.assertEqual(state.pop("reader"), 2)
+        self.assertEqual(state.pop("reader"), 3)
         for e in state["files"].values():
             e.update(head=["as 0.1.0 read it"], stamp=[*e["stamp"][:1], *(x - 60_000_000_000 for x in e["stamp"][1:])])
             e.pop("private", None)
@@ -923,7 +923,7 @@ class Upgrade(Case):
         out = self.run_tool("update")
         self.assertEqual(out.strip(), "Up to date: 5 files in 1 folder.")
         new = self.stored()
-        self.assertEqual(new["reader"], 2)
+        self.assertEqual(new["reader"], 3)
         self.assertEqual(new["files"]["rates.xlsx"]["head"], ["Client | Day rate", "Bolt", "Acme"])
         self.assertEqual(new["files"]["pin.eml"]["head"], [])
         self.assertEqual(new["files"]["c.txt"]["head"], ["as 0.1.0 read it"])  # read the same way as before, so left alone
