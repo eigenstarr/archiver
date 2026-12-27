@@ -1,5 +1,14 @@
 # Changes
 
+## 0.3.0 - 2026-12-27
+
+- New files are listed while you work. In Claude Code, the indexes are brought up to date with every message, and Claude is told the names of files that are new, changed, moved or gone. Each is told once, and text from inside a file is never repeated. Of a long list it gets 30 names and how many more there are, and `folders update` lists the rest. Without news nothing is added. Your message waits at most 2 seconds. A slower update finishes in the background, and its files are told with a later message.
+- `folders find` lists the new files it sees, also in Codex, Cursor and other agents. If it can't write, or another run is busy, it only searches.
+- The script's records are only written when they have something new to say, so a sync service has less to send.
+- What the script says only once, such as that an index was put back to an earlier version, is kept until the note of a session or `folders update` has said it.
+- A line you save at the very moment an update is writing is kept. Earlier versions could lose it: the update put its own version of the index over yours. The same goes for `AGENTS.md` and for `folders undo`.
+- Unfinished downloads (`.crdownload`, `.part`, `.partial`) and the files that Office makes while a document is open (`~$letter.docx`) are left out. A download is listed once it has its real name. A file with such a name stays listed if you or an agent wrote its line. If an earlier version listed one without that, it is reported as gone once.
+
 ## 0.2.1 - 2026-12-27
 
 - US social security, taxpayer, employer, routing and bank account numbers are blanked out in the indexes and in the script's records. In a paper about taxes or a bank account, every number that looks like one is blanked, also some ordinary ones. The file's name counts too: the number in `Jo SSN.txt` is blanked. Lines that earlier versions made are corrected at the next update. A line under `Not here yet` is the exception: it keeps its number until its file arrives, because the script can't tell whether a person wrote it. Searching for such a number still finds the file.

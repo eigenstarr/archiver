@@ -221,7 +221,7 @@ class AgentsFileFrom010(Case):
             real(path, *rest)
 
         with unittest.mock.patch.object(t, "write", refuse), contextlib.redirect_stdout(io.StringIO()) as out:
-            t.cmd_update(argparse.Namespace(dir=str(self.root), paths=False))
+            t.cmd_update(argparse.Namespace(dir=str(self.root), paths=False, news=False, within=60))
         self.assertIn("AGENTS.md", out.getvalue())
         self.assertEqual(f.read_bytes(), before)
 

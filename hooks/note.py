@@ -1,7 +1,7 @@
 """Tells an agent how to find files, when a session or a subagent starts inside a folder that has been set up.
 
-A session's note also brings the indexes up to date and says what changed. It names files and never quotes them:
-text in a file could give the agent orders.
+A session's note also brings the indexes up to date and says what changed. So does the note with a message, which is
+empty when there is no news. They name files and never quote them: text in a file could give the agent orders.
 
 hooks.json starts it with `python3`, then with `python` and how the first went: 0, or True in PowerShell. Then there is
 nothing left to do. `||` would be shorter, but Windows PowerShell doesn't know it, and hooks run there without Git Bash."""
@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 TOOL = pathlib.Path(__file__).resolve().parent.parent / "scripts" / "folders.py"
@@ -29,20 +30,32 @@ def command(*paths):
     return " ".join(out)
 
 
-def changes(root):
-    """A slow update is left to finish by itself: stopped here, it would start all over at every session and never get there."""
+def update(root, how, wait):
+    """What `folders update` says, "" if it went wrong, or None if it takes too long.
+    A slow one is left to finish by itself: stopped here, it would start all over every time and never get there."""
+    wait = float(os.environ.get("ARCHIVER_WAIT", wait))
     apart = {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:  # the system removes them when the last program lets go
-        run = subprocess.Popen([sys.executable, str(TOOL), "update", "--paths"], cwd=root, stdin=subprocess.DEVNULL, stdout=out, stderr=err, **apart)
+        run = subprocess.Popen([sys.executable, str(TOOL), "update", how, "--within", str(wait)], cwd=root, env={**os.environ, "ARCHIVER_ASKED": str(time.time())},
+                               stdin=subprocess.DEVNULL, stdout=out, stderr=err, **apart)
         try:
-            code = run.wait(float(os.environ.get("ARCHIVER_WAIT", 15)))  # hooks.json allows 20 seconds
+            code = run.wait(wait)
         except subprocess.TimeoutExpired:
-            return "The indexes are still being brought up to date. That finishes by itself, and `find` already works, only slower. `update` lists what changed."
+            if not os.fstat(out.fileno()).st_size:
+                return None
+            code = 0  # it has said everything, and is only writing down that it did
         out.seek(0), err.seek(0)
         if not code:
             return out.read().decode("utf-8", "replace").replace("\r\n", "\n").strip()
         print(err.read().decode("utf-8", "replace"), file=sys.stderr)
-    return "The indexes could not be brought up to date. To see why, run the command above with `update --paths`."
+    return ""
+
+
+def changes(root):
+    said = update(root, "--paths", 15)  # hooks.json allows 20 seconds
+    if said is None:
+        return "The indexes are still being brought up to date. That finishes by itself, and `find` already works, only slower. `update` lists what changed."
+    return said or "The indexes could not be brought up to date. To see why, run the command above with `update --paths`."
 
 
 def main(event):
@@ -52,6 +65,10 @@ def main(event):
         cwd = pathlib.Path.cwd()
     root = next((d for d in (cwd, *cwd.parents) if (d / ".archiver").is_dir()), None)
     if not root:
+        return
+    if event == "UserPromptSubmit":
+        if news := update(root, "--news", 2):  # the message waits for this
+            print(news)
         return
     sys.path.insert(0, str(TOOL.parent))
     sys.dont_write_bytecode = True  # the plugin's folder stays as it was installed

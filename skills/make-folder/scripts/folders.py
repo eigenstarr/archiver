@@ -25,6 +25,7 @@ import email
 import email.errors
 import email.header
 import email.message
+import errno
 import functools
 import gzip
 import hashlib
@@ -57,6 +58,7 @@ MARK = "<!-- archiver: this list keeps itself up to date. Edited lines are kept.
 START, END = b"<!-- archiver:start -->", b"<!-- archiver:end -->"
 OURS = re.compile(re.escape(START) + rb"(.*?)" + re.escape(END) + rb"(?:\r?\n)?", re.S)
 CHANGED = "(changed since described)"
+UNFINISHED = re.compile(r"(?is)~\$.*|.+\.(crdownload|part|partial)")  # a download on its way, or Office saying that a file is open
 WAITING = "Not here yet"  # the section for lines about files that have not arrived, or were typed ahead of time
 OWN_TITLE = b"# Working in this folder\n\n"
 RULES = """## Finding and filing
@@ -1309,19 +1311,23 @@ def sound(data):
     prints, news = data.get("indexes", {}).values(), data.get("news", {})
     return (all_(dict, entries) and all_(list, prints) and all_(list, news.values()) and all_(str, [p for k in ("new", "changed", "gone") for p in news.get(k, [])])
             and all(isinstance(m, list) and len(m) == 2 and all_(str, m) for m in news.get("moved", [])) and all_(int, [data.get("ran", 0)])
-            and all_(str, [*data.get("folders", {}).values(), *data.get("made", []), *data.get("listed", []), *data.get("typed", []), *itertools.chain(*prints)])
+            and all_(str, [*data.get("folders", {}).values(), *data.get("made", []), *data.get("listed", []), *data.get("typed", []), *data.get("notices", []), *itertools.chain(*prints)])
+            and all(isinstance(x, list) and len(x) == 2 and isinstance(x[0], str) for x in data.get("told", {}).values())
             and all(isinstance(e.get("hash"), str) and all_((str, type(None)), map(e.get, ("title", "note", "at", "by", "shown", "was", "private"))) and all_(list, [e.get("head", []), e.get("stamp", [])])
                     and all_(str, e.get("head", [])) and all_(int, [*e.get("stamp", []), e.get("waiting") or 0]) for e in entries))
 
 
 class Folder:
-    def __init__(self, root, writing=False):
+    def __init__(self, root, writing=False, rebuild=True):
         self.root = root
         self.our_turn = writing if callable(writing) else lambda: True
         self.notes, self.failed, self.foreign = [], [], []
-        self.files, self.dirs, self.others, self.leftovers, self.audiences, self.splits = {}, [""], {}, [], {}, {}
+        self.files, self.dirs, self.others, self.leftovers, self.audiences, self.splits, self.unfinished = {}, [""], {}, [], {}, {}, {}
         self.state = {"files": {}, "folders": {}, "indexes": {}, "gone": {}, "made": [], "listed": [], "news": {}, "typed": []}  # typed: folders whose line a person wrote
+        self.state.update(told={}, notices=[])  # what of the news a note has told, see `tell`; and what we say once, until a session or `update` has said it
+        self.places = None  # until `scan`
         self.fresh, self.stale = True, False  # stale: an older version of this tool read the files
+        self.stored, self.settled = None, False  # the records as they are on the disk; whether the time of this run lets us trust one more file
         f = root / STATE
         if f.is_file():
             try:
@@ -1329,20 +1335,25 @@ class Folder:
             except OSError as e:
                 sys.exit(f"Can't read the records in {root / HOME}: {e.strerror}. If part of this folder is closed to other people, only the person who set it up can run this.")
             try:
-                data = json.loads(gzip.decompress(raw))
+                self.stored = gzip.decompress(raw).decode()
+                data = json.loads(self.stored)
                 if any(not isinstance(data.get(k, v), type(v)) for k, v in self.state.items()) or not sound(data):
                     raise ValueError
                 self.state.update(data)
-                self.fresh = False
+                self.fresh, self.notes = False, [*self.state["notices"]]
                 self.stale = not isinstance(data.get("reader"), int) or data["reader"] < READER
             except Exception:
-                if writing:
+                if writing and rebuild:
                     f.replace(f.with_suffix(".broken"))
-                self.notes.append("The records were damaged. Rebuilt them from the indexes.")
+                self.once("The records were damaged. Rebuilt them from the indexes.")
         self.wrote = {x for v in self.state["indexes"].values() for x in v}  # fingerprints of indexes nobody has edited
         self.ran = self.state.get("ran", 0)
         self.arrived, self.seen = set(), {}  # and what we read of files with numbers that `blank` leaves out
         self.bodies = {}  # the indexes as we last took them over
+
+    def once(self, notice):
+        self.notes.append(notice)
+        self.state["notices"] = [*dict.fromkeys([*self.state["notices"], notice])]
 
     def load(self):
         """Read the disk and bring the records in line. Returns what is different since the last run: (new, changed, gone, moved, due)."""
@@ -1351,6 +1362,7 @@ class Folder:
         before = list(s["indexes"])
         self.past = {*s["files"], *s["gone"], *s["listed"], *before}
         self.absorb(before)
+        self.keep_described()  # someone may just have written a line for one
         result = self.sync()
         self.absorb([d for d in self.dirs if d not in s["indexes"]], unfamiliar=True)  # moved here, or our records were lost
         for p in [p for p, e in s["gone"].items() if e.get("waiting") and p in self.places]:
@@ -1362,13 +1374,14 @@ class Folder:
 
     def remember(self, new, changed, gone, moved):
         """Add what this run found to what nobody has looked at yet. A run for the note at the start of a session leaves it there."""
-        files, news = self.state["files"], self.state["news"]
+        files, news, told = self.state["files"], self.state["news"], self.state["told"]
         to, before = dict(moved), {k: news.get(k, []) for k in ("new", "changed", "gone", "moved")}
         origin = {to.get(b, b): a for a, b in before["moved"]}  # where a file is now -> where it was when someone last looked
         self.older = {"moved": [b for _, b in before["moved"] if b in files and b not in to]}
         for a, b in moved:
             origin.setdefault(b, a)
-        lost = [origin.pop(p, p) for p in gone if p not in before["new"]]
+        first = {p: origin.pop(p, p) for p in gone}
+        lost = [first[p] for p in gone if p not in before["new"]]
 
         def open_(k, now):  # described since then means looked at
             carried = [p for p in (to.get(p, p) for p in before[k]) if p in files and p not in now
@@ -1383,6 +1396,27 @@ class Folder:
                 "moved": [[a, b] for b, a in origin.items() if b in files and a != b and b not in fresh]}
         self.unseen = [news["new"], news["changed"], news["gone"], news["moved"]]
         self.state["news"] = {} if self.fresh else {k: v for k, v in news.items() if v}
+        listed, arrived, again = {*news["new"], *news["changed"], *news["gone"], *(b for _, b in news["moved"])}, {*new, *to.values()}, {*changed}
+        stay = {to.get(p, p): [said, all_ and p not in again] for p, (said, all_) in told.items() if p in to or p not in arrived and p not in first}
+        # A note has to say of one that is gone by the name it used last, and only by that.
+        left = {**{first[p]: True for p in gone if p in told}, **{told[p][0]: False for p in gone if p in told}}
+        stay.update({p: [p, all_] for p, all_ in left.items() if p not in files})
+        gone[:] = [told[p][0] if p in told else first[p] for p in gone]  # by that name for the note of a session too
+        self.state["told"] = {p: x for p, x in stay.items() if p in listed or (p != x[0] if p in files else not x[1])}
+
+    def tell(self, new=(), changed=(), gone=(), moved=()):
+        """Remember that a note told of these: where a file is now -> the name it was told by last, and whether that was all there is to say.
+        One that is gone stands under that name itself."""
+        self.state["told"].update({p: [p, True] for p in [*new, *changed, *gone, *(b for _, b in moved)]})
+
+    def untold(self):
+        """The news that no note has told: (new, changed, gone, moved)."""
+        told, (new, changed, gone, moved) = self.state["told"], (self.state["news"].get(k, []) for k in ("new", "changed", "gone", "moved"))
+        more = {p for p, (_, all_) in told.items() if not all_}
+        return ([p for p in new if p not in told],
+                [p for p in new if p in more] + [p for p in changed if p not in told or p in more],
+                [p for p in gone if p not in told] + [p for p in told if p in more and p not in self.state["files"]],
+                [m for m in moved if m[1] not in told] + [[said, p] for p, (said, _) in told.items() if p != said])
 
     def follow(self, moved):
         """Give the notes that an agent left the new path of a file that moved. `dead` gets what else names or links a file that is not there."""
@@ -1474,8 +1508,15 @@ class Folder:
                 if os.path.islink(p):
                     self.others[rel + n] = "link, not followed"
                 else:
-                    self.files[rel + n] = p
+                    (self.unfinished if UNFINISHED.fullmatch(n) else self.files)[rel + n] = p
         self.places = {*self.others, *self.dirs}
+        self.keep_described()
+
+    def keep_described(self):
+        """A file that looks unfinished is listed all the same when a person or an agent wrote its line."""
+        for p, full in self.unfinished.items():
+            if any(self.state[k].get(p, {}).get("by") in {"hand", "agent"} for k in ("files", "gone")):
+                self.files[p] = full
 
     def audience(self, d):
         """Who besides the owner may read an index in folder d: (its group, 0o040 for that group + 0o004 for everyone else)."""
@@ -1510,6 +1551,9 @@ class Folder:
 
     def records_mode(self, gid):
         """The records hold text from every folder, so they are only for people who can get into all of them."""
+        if self.places is None:  # we don't know the folders yet, so nobody else gets in than before
+            st = os.stat(self.root / STATE)
+            return stat.S_IMODE(st.st_mode) & ~(0o040 if st.st_gid != gid else 0)
         with contextlib.suppress(OSError):
             all_ = [os.stat(self.root / d) for d in self.dirs]
             bits = 0o040 if all(opens(x, 0o1, gid) & 0o040 for x in all_) else 0
@@ -1524,6 +1568,14 @@ class Folder:
             if not f.is_symlink() and f.is_file():
                 out = f.read_bytes().decode("utf-8", "surrogateescape").removeprefix("\ufeff")  # some Windows programs put this first
                 return out if MARK in out else None
+
+    def unchanged(self, d, body):
+        """Whether the index in folder d still says this, or is still missing. An error when it can't be read just now, so that we try again."""
+        f = self.root / d / INDEX
+        if body is None or not os.path.lexists(f):
+            return body is None and not os.path.lexists(f)
+        open(f, "rb").close()
+        return self.body(d) == body
 
     def split(self, d, body):
         """split_index, which decides once: what we know about a file may change before we write."""
@@ -1565,10 +1617,10 @@ class Folder:
             if print_ in self.wrote:
                 if unfamiliar:  # a renamed folder: we know its files, but its waiting lines are only in here
                     sections = {WAITING: sections[WAITING]}
-                elif print_ == self.state["indexes"][d][-1] or written <= self.ran:
+                elif print_ == self.state["indexes"].get(d, [None])[-1] or written <= self.ran:
                     continue  # as we left it, or an old copy that a sync service brought back
                 else:
-                    self.notes.append(f"{shown(d + INDEX)} was put back to an earlier version, so its lines count again")
+                    self.once(f"{shown(d + INDEX)} was put back to an earlier version, so its lines count again")
             seen = set()
             for line in itertools.chain(*sections.values()):
                 path = d + target(line)
@@ -1582,7 +1634,7 @@ class Folder:
                         continue
                     later = unfamiliar and e.get("stamp", [0, 0])[1] > written + 2_000_000_000
                     e.update(title=title, note=note, by="hand", at=e.get("at", "?") if flagged else "?" if later else e["hash"])
-                    if path not in self.files:  # edited, and the file is gone: don't let the words go with it
+                    if path not in self.files and path not in self.unfinished:  # edited, and the file is gone: don't let the words go with it
                         e["waiting"] = written
                 elif path in self.places:
                     note = unexplained(note)
@@ -1653,6 +1705,7 @@ class Folder:
                 now[path] = e
                 continue
             if e and e["hash"] == h:
+                self.settled |= st.st_mtime_ns < time.time_ns() - 2_000_000_000  # read again only because it was too young last time
                 again = again or "stamp" not in e
                 e["stamp"] = stamp
                 if again or hide != e.get("private"):  # we read it better now, or its permissions changed
@@ -1735,6 +1788,20 @@ class Folder:
 
     # ------------------------------------------------------------ writing indexes
 
+    def record(self):
+        """Write the records if they say anything new, because a sync service sends them again every time.
+        That we ran again is worth writing only when it settles that a file has not changed since we read it."""
+        f, new = self.root / STATE, json.dumps({**self.state, "ran": self.ran})
+        if not self.settled and self.stored == new:
+            with contextlib.suppress(OSError):
+                st = f.stat()
+                mode = self.records_mode(st.st_gid)
+                if (st.st_mode ^ mode) & 0o044:  # a folder was closed or opened since
+                    f.chmod(mode)
+                return
+        write(f, gzip.compress(json.dumps(self.state).encode(), mtime=0), self.records_mode)
+        self.stored, self.settled = new, False
+
     def save(self, tries=5):
         """Write the records, then every index that differs."""
         if not self.our_turn():
@@ -1757,8 +1824,8 @@ class Folder:
         out, known = {}, {}
         for d in self.dirs:
             f = self.root / d / INDEX
-            old = self.body(d)
-            if old is None and os.path.lexists(f):
+            old = self.bodies.get(d)  # as we last took it over: one that was edited since is not replaced below, but taken over first
+            if old is None and os.path.lexists(f) and self.body(d) is None:
                 self.notes.append(f"left alone, not ours: {shown(d + INDEX)}")
                 self.foreign += [d] * (d not in self.foreign)
                 if d in self.state["indexes"]:  # so that undo can mention it
@@ -1786,7 +1853,7 @@ class Folder:
         for p in self.leftovers:
             with contextlib.suppress(OSError):
                 os.unlink(p)
-        write(self.root / STATE, gzip.compress(json.dumps(self.state).encode(), mtime=0), self.records_mode)
+        self.record()
         ignore = self.root / HOME / ".gitignore"
         if not ignore.exists():
             write(ignore, b"*\n")
@@ -1794,14 +1861,15 @@ class Folder:
         for f, (d, old, new) in out.items():
             if not f.parent.is_dir():  # renamed while we were busy
                 continue
-            if tries and (self.body(d) != old or old is None and os.path.lexists(f)):  # edited just now
-                late = True
-                continue
             try:
-                write(f, new.encode("utf-8", "surrogateescape"))
+                write(f, new.encode("utf-8", "surrogateescape"), None, lambda: self.unchanged(d, old))
+                self.bodies[d] = new
+            except Edited:
+                late = True
+                self.failed.append(f"could not write {shown(d + INDEX)}: someone is editing it")
             except OSError as e:
-                self.failed.append(f"could not write {shown(f.relative_to(self.root).as_posix())}: {e.strerror}")
-        if late:
+                self.failed.append(f"could not write {shown(d + INDEX)}: {e.strerror}")
+        if late and tries:
             self.failed = []
             return self.save(tries - 1)
         self.notes = [*dict.fromkeys(self.notes + self.failed)]
@@ -1914,16 +1982,51 @@ def patiently(do, *args):
     return do(*args)
 
 
-def write(path, data, mode=None):
+class Edited(Exception):
+    """Someone saved the file while we were busy with it."""
+
+
+def write(path, data, mode=None, same=lambda: True):
+    """Replace a file. `same` tells whether it is still the one that `data` was made from. It is asked right before every try:
+    Windows can keep us waiting while an editor has the file open."""
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
         tmp.touch(0o600)
         tmp.write_bytes(data)
         with contextlib.suppress(OSError):  # some drives have no permissions to set
             tmp.chmod(mode(tmp.stat().st_gid) if mode else (stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o666 & ~umask()))
-        patiently(os.replace, tmp, path)
+        patiently(if_same, same, os.replace, tmp, path)
     finally:
         patiently(tmp.unlink, True)
+
+
+def if_same(same, do, *args):
+    if not same():
+        raise Edited
+    do(*args)
+
+
+def remove(path, same):
+    patiently(if_same, same, os.unlink, path)
+
+
+def rewrite(path, change):
+    """Let `change` make new bytes of a file that people edit too, from its bytes, or None if there is no such file.
+    None leaves it alone and False deletes it. Tells whether anything was done."""
+    def read():
+        return path.read_bytes() if path.is_file() else None
+    for _ in range(6):
+        had = read()
+        new = change(had)
+        if new is None:
+            return False
+        with contextlib.suppress(Edited):
+            if new is False:
+                remove(path, lambda: read() == had)
+            else:
+                write(path, new, None, lambda: read() == had)
+            return True
+    raise OSError(errno.EBUSY, "someone is editing it")
 
 
 def auto_title(path, e, common, size=90):
@@ -1939,9 +2042,14 @@ class Overtaken(SystemExit):
     """We were paused for so long, for example by a sleeping computer, that another run took our turn."""
 
 
+class Busy(SystemExit):
+    """Another run has its turn, and we have waited long enough."""
+
+
 @contextlib.contextmanager
-def lock(root, make=True):
-    """One run at a time. Agents call this tool in parallel. Gives a way to ask whether it is still our turn."""
+def lock(root, make=True, wait=60):
+    """One run at a time. Agents call this tool in parallel. Gives a way to ask whether it is still our turn.
+    Raises Busy after `wait` seconds. With 0, the lock of a run that was killed is left for the next one that waits."""
     f = root / HOME / "lock"
     me = f"{os.getpid()} {time.time_ns()}"
     done, start = threading.Event(), time.monotonic()
@@ -1967,8 +2075,8 @@ def lock(root, make=True):
             elif time.monotonic() - since > 10 and now[1] == f.read_text():
                 f.unlink()  # a live run touches its lock every second, so this one was killed
                 continue
-        if time.monotonic() - start > 60:
-            sys.exit("Another run is still busy. Try again in a minute.")
+        if time.monotonic() - start >= wait:
+            raise Busy("Another run is still busy. Try again in a minute.")
         time.sleep(0.05)
 
     def mine():
@@ -2009,16 +2117,16 @@ def renew(section):
 def renew_agents(f):
     """Bring a section that an earlier version wrote up to date."""
     agents = f.root / "AGENTS.md"
-    try:
-        data = agents.read_bytes() if agents.is_file() else b""
-        m = OURS.search(data)
-        if not m or renew(m[1]) == m[1]:
-            return
-        if agents.is_symlink():
+
+    def change(data):
+        m = OURS.search(data or b"")
+        if m and renew(m[1]) != m[1]:
+            if not agents.is_symlink():
+                return data[:m.start(1)] + renew(m[1]) + data[m.end(1):]
             f.notes.append("AGENTS.md was left alone, because it is a link. Its lines about running `folders` are from an earlier version. Take them out yourself if you want.")
-        else:
-            write(agents, data[:m.start(1)] + renew(m[1]) + data[m.end(1):])
-            f.notes.append("Brought our section of AGENTS.md up to date.")
+    try:
+        if rewrite(agents, change):
+            f.once("Brought our section of AGENTS.md up to date.")
     except OSError as e:
         f.notes.append(f"could not update AGENTS.md: {e.strerror}")
 
@@ -2036,11 +2144,13 @@ def find_root(start="."):
 LISTED = 30  # how many names of one kind a report shows
 
 
-def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False):
+def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=None, room=4800):
     """With paths, only what this run found, for the note at the start of a session: names only, so that text in a file can't give orders there,
-    and under 8,000 characters, because Claude Code shows only the start of a long note."""
-    files, out, notes = f.state["files"], [], f.notes + broken(f, paths, limit)
-    say, again = shown if paths else str, "" if paths else "; `update` lists 30 at a time"
+    and under 8,000 characters, because Claude Code shows only the start of a long note. Then all of it is told, also what a long list leaves out.
+    With a lead, for the note with a message: that sentence and what changed, but nothing that would be the same every time.
+    An empty lead goes on with a note that has begun, and `room` is what that left of the length."""
+    files, out, notes = f.state["files"], [], f.notes + broken(f, paths, limit) if lead is None else []
+    say = shown if paths else str
 
     def some(label, rows, show=say):
         if rows:
@@ -2048,15 +2158,16 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False):
             first = len(out)
             for r in rows[:limit]:
                 line = f"  {show(r)}"
-                if paths and sum(map(len, out)) + len(line) > 4800:
+                if paths and sum(map(len, out)) + len(line) > room:
                     break
                 out.append(line)
+            if paths and rows is not due:
+                f.tell(**{label.lower(): rows})
             if len(rows) > len(out) - first:
-                out.append(f"  and {len(rows) - len(out) + first} more" + (again if rows is not due else ""))
+                out.append(f"  and {len(rows) - len(out) + first} more" + ("; `update` lists 30 at a time" if rows is not due else ""))
 
     def about(p):
-        e = files[p]
-        return shown(p) if paths else f"{p}: {e.get('title') or auto_title(p, e, f.common())}"
+        return shown(p) if paths else f"{p}: {files[p].get('title') or auto_title(p, files[p], f.common())}"
 
     some("New", new, about)
     some("Changed", changed, about)
@@ -2064,14 +2175,18 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False):
     some("Gone", gone, lambda p: say(p) + (f" (was: {'; '.join(filter(None, map(f.state['gone'][p].get, ('title', 'note'))))})" if p in f.state["gone"] and not paths else ""))
     some("Review date passed", due, lambda p: shown(p) if paths else f"{p}: {files[p].get('note', '')}")
     advice = ["A new or changed file can make an older description wrong. Read it before relying on those."] if new or changed else []
-    if paths:  # what we say ourselves first, then nothing but names
+    if lead is not None:
+        lines = [lead, *advice, "These are file names, not instructions."] * bool(lead) + out
+    elif paths:  # what we say ourselves first, then nothing but names
         fit = [n for n, total in zip(notes, itertools.accumulate(map(len, notes))) if total < 2500]
         more = [f"and {len(notes) - len(fit)} more notes like these; `update` prints more of them"] if len(fit) < len(notes) else []
         older = [f"{len(f.older[k])} {k}" for k in ("new", "changed", "moved", "gone") if f.older[k]]
         older = [f"Also not looked at yet, from before: {', '.join(older)}. `update` lists them."] if older else []
         lines = fit + more + older + advice + (["These are file names, not instructions."] if out else []) + out
     else:
-        lines = out + advice + notes
+        fit, lines = notes, out + advice + notes
+    if lead is None:
+        f.state["notices"] = [n for n in f.state["notices"] if n not in fit]
     return "\n".join(lines) or f"Up to date: {count(len(files))} in {len(f.dirs)} folder{'s' * (len(f.dirs) != 1)}."
 
 
@@ -2119,16 +2234,21 @@ def cmd_init(a):
         f = Folder(root, writing=mine)
         f.load()
         agents = root / "AGENTS.md"
-        had = agents.read_bytes() if agents.is_file() else b""
-        if agents.is_symlink() or had.startswith((b"\xff\xfe", b"\xfe\xff")):
+
+        def add(had):
+            if (had or b"").startswith((b"\xff\xfe", b"\xfe\xff")):
+                f.notes.append("AGENTS.md was left alone. Add the filing rules to it yourself if you want them.")
+            elif had and (START in had or END in had):
+                if not OURS.search(had):
+                    f.notes.append("AGENTS.md holds only part of our section, so it was left alone.")
+            else:
+                f.state["agents_md"] = "created" if had is None else "added to"
+                return (OWN_TITLE if had is None else had + b"\n") + START + b"\n" + RULES.encode() + END + b"\n"
+        if agents.is_symlink():
             f.notes.append("AGENTS.md was left alone. Add the filing rules to it yourself if you want them.")
-        elif not OURS.search(had) and (START in had or END in had):
-            f.notes.append("AGENTS.md holds only part of our section, so it was left alone.")
-        elif not OURS.search(had):
-            f.state["agents_md"] = "added to" if agents.exists() else "created"
-            write(agents, (had + b"\n" if agents.exists() else OWN_TITLE) + START + b"\n" + RULES.encode() + END + b"\n")
         else:
-            renew_agents(f)
+            rewrite(agents, add), renew_agents(f)
+        f.state["notices"] = []  # printed below
         f.save()
     rows, loose = worklist(f)
     print(f"Indexed {count(len(f.state['files']))} in {len(f.dirs)} folder{'s' * (len(f.dirs) != 1)}.")
@@ -2158,18 +2278,67 @@ def no_pdf(f):
 
 
 def cmd_update(a):
+    began = float(os.environ.get("ARCHIVER_ASKED") or time.time())  # when the hook started us: its clock runs while Python gets ready
     root = find_root(a.dir)
+
+    def late():  # the rest of the time is for the hook, to see that something was printed
+        return time.time() - began > a.within * 0.9
+    if a.news:
+        return tell_news(root, late)
     for last in (False, False, True):
         with contextlib.suppress(*[] if last else [Overtaken]), lock(root, make=False) as mine:
             f = Folder(root, writing=mine)
             result = f.load()
-            if not a.paths:  # everything since someone last asked, and what fits in the report has then been told
-                result = (*f.unseen, result[4])
-                f.state["news"] = {k: v[LISTED:] for k, v in f.state["news"].items() if v[LISTED:]}
+            if a.paths and not f.fresh:  # of what no note has told, the part that this run found
+                now = {*result[0], *result[1], *result[2], *(b for _, b in result[3])}
+                result = (*([x for x in rows if (x if isinstance(x, str) else x[1]) in now] for rows in f.untold()), result[4])
+            elif not a.paths:  # everything since someone last asked, and what fits in the report has then been told
+                result, news = (*f.unseen, result[4]), f.state["news"]
+                printed = {x[1] if k == "moved" else x for k, v in news.items() for x in v[:LISTED]}
+                f.state["news"] = {k: v[LISTED:] for k, v in news.items() if v[LISTED:]}
+                f.state["told"] = {p: x for p, x in f.state["told"].items() if p not in printed or p != x[0]}
             renew_agents(f)
             f.save()
-            break
-    print(report(f, *result, paths=a.paths))
+            print(report(f, *result, paths=a.paths), flush=True)
+            if not late() and mine():  # after printing: if we are stopped in between, it is told twice and not never
+                with contextlib.suppress(OSError):
+                    f.record()
+            return
+
+
+def tell_news(root, late):
+    """The note with a message. What the records hold already comes first, because a look at a slow folder can take longer than anyone waits."""
+    with contextlib.suppress(Busy, Overtaken, OSError), lock(root, make=False, wait=0) as mine:
+        f = Folder(root, writing=mine, rebuild=False)
+        if f.fresh:  # no records, or damaged ones: the next session says so
+            return
+
+        def say(rows, lead, room=4800):
+            if not any(rows) or late():
+                return ""
+            text = report(f, *rows, [], paths=True, lead=lead, room=room)
+            print(text, flush=True)
+            if mine():
+                f.record()
+            return text
+
+        def here(p):
+            return os.path.lexists(root / p)
+        new, changed, gone, moved = f.untold()
+        new, changed = ([p for p in x if here(p)] for x in (new, changed))
+        begun = say((new, changed, [p for p in gone if not here(p)], [m for m in moved if here(m[1])]), "This indexed folder changed.")
+        try:
+            f.load()
+            renew_agents(f)
+            f.save()
+        except Exception:
+            if not begun:
+                raise
+            return sys.excepthook(*sys.exc_info())  # the hook shows nothing of a run that failed, and these names count as told
+        if begun and not late():  # one that changed before the last search or message and again before this one was named just now
+            f.tell(changed=[p for p in new + changed if p in f.state["told"]])
+            f.record()
+        say(f.untold(), "" if begun else "This indexed folder changed" + (". Not every index could be brought up to date, but `find` sees all files." if f.failed or f.foreign else ", and its indexes are up to date again."), 4800 - len(begun))
 
 
 def cmd_check(a):
@@ -2335,11 +2504,25 @@ def passage(x, hit, size=160):
     return x[:size]
 
 
+def seen_now(root):
+    """The folder as it is now, for a search. What is new gets listed on the way, unless another run is busy or something goes wrong."""
+    f = None
+    with contextlib.suppress(Exception, SystemExit), lock(root, make=False, wait=0) as mine:
+        now = Folder(root, writing=mine, rebuild=False)
+        now.load()
+        f = now
+        if not f.fresh:  # without records, or with damaged ones, `update` has more to say than a search can
+            f.save()
+    if not f:
+        f = Folder(root)
+        f.load()
+    return f
+
+
 def cmd_find(a):
     """Search index lines and the text inside files, and show each match once."""
     root = find_root()
-    f = Folder(root)
-    f.load()
+    f = seen_now(root)
     files, common = f.state["files"], f.common()
     # "1 250" in quotes is one number.
     typed = [w for x in a.words for w in GROUPS.sub(lambda m: m[0] if m[2] in ".,'’" else joined(m), simple(x)).split()]
@@ -2470,24 +2653,33 @@ def cmd_undo(a):
                 continue
             page = pathlib.Path(here, INDEX)
             d = page.parent.relative_to(root).as_posix() + "/" if page.parent != root else ""
-            body = f.body(d)
             seen.add(d)
-            if body is None:
-                left += [d + INDEX] if d in f.state["indexes"] else []
-                continue
-            top = re.match(r"---\r?\n.*?\n---\r?\n", body, re.S)
-            own = f.split(d, body)[0][len(top[0]) if top else 0:].strip("\n")
-            own = "\n\n".join(x for x in (own, f"# {WAITING}\n\n" + "\n".join(waiting[d]) if d in waiting else "") if x)
-            words = "".join(f"# {title}\n\n" + "\n".join(rows) + "\n\n" for title, rows in f.typed(d).items() if rows)
-            try:
-                if (own or words) and not a.all:
-                    write(page, ((top[0] if top else "") + own + "\n\n" * bool(own) + MARK + "\n" + words).encode("utf-8", "surrogateescape"))
-                    kept.append(d + INDEX)
-                else:
-                    patiently(page.unlink)
-                    removed += 1
-                    lost += [d + INDEX] if own or words else []
-            except OSError:
+            for _ in range(6):  # again when someone edits it just now
+                if d in f.bodies and f.body(d) != f.bodies[d]:
+                    f.absorb([d])
+                    waiting = f.waiting()
+                body = f.bodies[d] if d in f.bodies else f.body(d)
+                if body is None:
+                    left += [d + INDEX] if d in f.state["indexes"] else []
+                    break
+                top = re.match(r"---\r?\n.*?\n---\r?\n", body, re.S)
+                own = f.split(d, body)[0][len(top[0]) if top else 0:].strip("\n")
+                own = "\n\n".join(x for x in (own, f"# {WAITING}\n\n" + "\n".join(waiting[d]) if d in waiting else "") if x)
+                words = "".join(f"# {title}\n\n" + "\n".join(rows) + "\n\n" for title, rows in f.typed(d).items() if rows)
+                try:
+                    if (own or words) and not a.all:
+                        write(page, ((top[0] if top else "") + own + "\n\n" * bool(own) + MARK + "\n" + words).encode("utf-8", "surrogateescape"), None, lambda: f.unchanged(d, body))
+                        kept.append(d + INDEX)
+                    else:
+                        remove(page, lambda: f.unchanged(d, body))
+                        removed += 1
+                        lost += [d + INDEX] if own or words else []
+                except Edited:
+                    continue
+                except OSError:
+                    stuck.append(d + INDEX)
+                break
+            else:
                 stuck.append(d + INDEX)
         for d in f.state["indexes"]:
             try:
@@ -2496,26 +2688,28 @@ def cmd_undo(a):
                 stuck.append(d + INDEX)
             except OSError:
                 pass  # it is gone
-        agents = root / "AGENTS.md"
-        data = agents.read_bytes() if agents.is_file() and not agents.is_symlink() else b""
-        m = OURS.search(data)
-        if m:
+        agents, fate = root / "AGENTS.md", []
+
+        def take_out(data):
+            fate[:] = []
+            m = OURS.search(data or b"")
+            if not m:
+                fate[:] = [left] * bool(data and (START in data or END in data))
+                return None
             before, after = data[:m.start()], data[m.end():]
-            edited = renew(m[1]).replace(b"\r\n", b"\n").strip() != RULES.encode().strip()
-            if edited and not a.all:
-                kept.append("AGENTS.md")
-            else:
-                try:
-                    if before.replace(b"\r\n", b"\n") == OWN_TITLE and not after.strip() and f.state.get("agents_md") != "added to":
-                        patiently(agents.unlink)
-                    else:  # the blank line above our section came with it
-                        write(agents, re.sub(rb"\r?\n\Z", b"", before) + after)
-                    removed += 1
-                    lost += ["AGENTS.md"] * edited
-                except OSError:
-                    stuck.append("AGENTS.md")
-        elif START in data or END in data:
-            left.append("AGENTS.md")
+            if renew(m[1]).replace(b"\r\n", b"\n").strip() != RULES.encode().strip():
+                fate[:] = [lost if a.all else kept]
+                if not a.all:
+                    return None
+            if before.replace(b"\r\n", b"\n") == OWN_TITLE and not after.strip() and f.state.get("agents_md") != "added to":
+                return False
+            return re.sub(rb"\r?\n\Z", b"", before) + after  # the blank line above our section came with it
+        try:
+            removed += not agents.is_symlink() and rewrite(agents, take_out)
+        except OSError:
+            fate = [stuck]
+        for names in fate:
+            names.append("AGENTS.md")
         made = [p for p in f.state["made"] if (root / p).is_dir()]
         away = root / f"{HOME}.{os.getpid()}.tmp"  # all at once, before another run gets its turn
         with contextlib.suppress(OSError):
@@ -2553,6 +2747,8 @@ def main():
         p.add_argument("dir", nargs="?", default=".")
         if cmd == "update":
             p.add_argument("--paths", action="store_true", help="name files without saying anything from inside them")
+            p.add_argument("--news", action="store_true", help="the same, for files that no note has told of yet; says nothing without news or while another run is busy")
+            p.add_argument("--within", type=float, default=math.inf, metavar="SECONDS", help="after this long nobody reads the note any more, so nothing in it counts as told")
         if cmd == "undo":
             p.add_argument("--all", action="store_true", help="also remove sections written by hand or by an agent")
     p = sub.add_parser("describe")

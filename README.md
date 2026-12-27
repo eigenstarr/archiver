@@ -39,7 +39,7 @@ Archiver needs Python 3.11 or later (the one that comes with a Mac is older), an
 
 **Cowork:** Customize > Plugins > Add marketplace, type `eigenstarr/archiver`, then install Archiver from it. Nobody has tested it there yet.
 
-**Codex, Cursor and other agents:** `npx skills add eigenstarr/archiver -g`, which needs Node.js. Claude Code is told what changed at the start of each session. These are not, so ask them to bring the map up to date now and then.
+**Codex, Cursor and other agents:** `npx skills add eigenstarr/archiver -g`, which needs Node.js. Claude Code is told about new files with every message. These list new files when they search, so ask them to bring the map up to date now and then.
 
 ## What you can ask for
 
@@ -84,7 +84,7 @@ We made the folders and the questions ourselves, so your numbers will differ. Th
 
 ## Good to know
 
-- **A map can be out of date.** The script marks a file that has changed since it was described. It can't tell that a new letter overrules an old contract. For that, ask Claude to bring the map up to date.
+- **A map can be out of date.** New files are listed by themselves, by their first words. The script marks a file that has changed since it was described. It can't tell that a new letter overrules an old contract. For that, ask Claude to bring the map up to date.
 - **Windows is less tried.** The script is tested there, and on Linux and macOS. The plugin has not been tried on Windows yet.
 
 ## Without Claude

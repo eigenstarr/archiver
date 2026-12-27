@@ -1,6 +1,6 @@
 # Roadmap: a map that keeps itself up to date
 
-Written on 26 December 2026, after 0.2.0. Step 1 is in version 0.2.1. The rest is not built yet, and the order can change.
+Written on 26 December 2026, after 0.2.0. Step 1 is in version 0.2.1 and step 2 in 0.3.0. The rest is not built yet, and the order can change.
 
 **The goal:** you save a new file in the folder, and that is all you do. Think of an accountant in January: forms arrive every day, half of them scans, and some correct one that came last week.
 
@@ -11,13 +11,13 @@ We checked this with invented tax forms in a mapped folder.
 | When a new file arrives | Today |
 |---|---|
 | Before you start Claude Code in the folder, or in a folder inside it | Listed by itself when the session starts |
-| While a session is open | Searching finds it. The index lists it at the next session, or when you say "bring the map up to date" |
-| While you work in Codex, Cursor or another agent | Searching finds it. The index lists it only when you ask |
+| While a session is open | Listed with your next message, and Claude is told its name |
+| While you work in Codex, Cursor or another agent | Listed with the next search |
 | While no agent is open | Nothing happens until one starts |
 | As a scan or photo | Listed as `not read`, until Claude looks at it |
 | As a correction of an older file | Listed. The line of the older file stays as it was, until someone refreshes the map |
 
-So listing new files mostly works. What is missing is listing them at once, reading scans, and noticing what a new file makes untrue.
+So listing new files works. What is missing is reading scans, noticing what a new file makes untrue, and doing it all without being asked.
 
 ## Step 1: Keep tax and social security numbers out of the lists (done in 0.2.1)
 
@@ -29,13 +29,15 @@ Up to 0.2.0, card numbers and IBANs were blanked out in an index, but a social s
 
 **Done when** none of the numbers in a set of invented W-2, W-9, 1099 and K-1 forms shows up in an index or in the script's records, and ordinary invoice and order numbers still do.
 
-## Step 2: List new files while you work
+## Step 2: List new files while you work (done in 0.3.0)
 
 - **With every question.** The plugin brings the indexes up to date when you send a message, not only when a session starts. If something is new, Claude is told its name. If nothing is, Claude is told nothing, so it costs no tokens.
 - **With every search.** `folders find` already looks at the whole folder. It will also save what it saw. This is what helps Codex, Cursor and other agents, which don't run our hooks. If it can't write, it only searches, as now.
-- **No half files.** Unfinished downloads (`.crdownload`, `.part`) and the lock files of Office (`~$name.docx`) are left out. Today they are listed.
+- **No half files.** Unfinished downloads (`.crdownload`, `.part`) and the lock files of Office (`~$name.docx`) are left out. Up to 0.2.1 they were listed.
 
-Bringing 5,000 small files up to date took 0.6 seconds on a Linux machine. A slow disk or a synced folder will take longer, so the wait gets a limit, and the rest finishes in the background as it does now.
+With 5,000 small files a message without news waits 0.4 seconds on a Linux machine. A slow disk or a synced folder takes longer, so the wait ends after 2 seconds. The rest finishes in the background and is told with a later message.
+
+Still open: when two computers use the same synced folder at the same time, each rewrites the script's records after the other, with every message.
 
 **Done when** a file saved during a session is in its index before the next answer, a message without news adds no text, and the wait stays under a second for 5,000 files.
 
