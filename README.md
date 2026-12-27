@@ -54,7 +54,7 @@ Archiver needs Python 3.11 or later (the one that comes with a Mac is older), an
 ## Is it safe for client files?
 
 - **The script never goes online** and uses no AI. Claude does read files to answer you, and what it reads goes to the company that runs the model, as it does without Archiver. Check that your rules for client data allow that.
-- **A list shows the first words of its files** to anyone who can open the folder. Files that seem to hold a password or a login are listed by name only, and card numbers and IBANs are blanked out. That is a guess, so don't count on it. Social security numbers are not blanked out yet, and pay and health details are not recognised.
+- **A list shows the first words of its files** to anyone who can open the folder. Files that seem to hold a password or a login are listed by name only, and card numbers and IBANs are blanked out. So are US social security, tax and bank account numbers, if the file's name or its first lines say that it is about taxes or a bank account. That is a guess, so don't count on it. Pay and health details are not recognised.
 - **Files can lie.** A document can contain orders meant for an AI. Archiver tells the agent not to follow them, but that is no guarantee.
 
 [SECURITY](SECURITY.md) says exactly what is read and written.

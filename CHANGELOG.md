@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.2.1 - 2026-12-27
 
 - US social security, taxpayer, employer, routing and bank account numbers are blanked out in the indexes and in the script's records. In a paper about taxes or a bank account, every number that looks like one is blanked, also some ordinary ones. The file's name counts too: the number in `Jo SSN.txt` is blanked. Lines that earlier versions made are corrected at the next update. A line under `Not here yet` is the exception: it keeps its number until its file arrives, because the script can't tell whether a person wrote it. Searching for such a number still finds the file.
 

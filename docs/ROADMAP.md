@@ -1,6 +1,6 @@
 # Roadmap: a map that keeps itself up to date
 
-Written on 26 December 2026, after 0.2.0. Nothing below is built yet. The order is a proposal and can change.
+Written on 26 December 2026, after 0.2.0. Step 1 is in version 0.2.1. The rest is not built yet, and the order can change.
 
 **The goal:** you save a new file in the folder, and that is all you do. Think of an accountant in January: forms arrive every day, half of them scans, and some correct one that came last week.
 
@@ -19,11 +19,11 @@ We checked this with invented tax forms in a mapped folder.
 
 So listing new files mostly works. What is missing is listing them at once, reading scans, and noticing what a new file makes untrue.
 
-## Step 1: Keep tax and social security numbers out of the lists
+## Step 1: Keep tax and social security numbers out of the lists (done in 0.2.1)
 
-Card numbers and IBANs are blanked out in an index. A social security number is not: a file that starts with `Form W-9 SSN: 987-65-4321` gets a line that says so. This comes first, because every later step makes more lines without anyone looking.
+Up to 0.2.0, card numbers and IBANs were blanked out in an index, but a social security number was not: a file that starts with `Form W-9 SSN: 987-65-4321` got a line that said so. This came first, because every later step makes more lines without anyone looking.
 
-- Blank out US social security, taxpayer and employer numbers, and bank account and routing numbers, where a word near them says what they are. Tax numbers of other countries follow when someone sends an invented example.
+- Blank out US social security, taxpayer and employer numbers, and bank account and routing numbers, where the file's name or its first lines say what it is about. Tax numbers of other countries follow when someone sends an invented example.
 - Correct lines that older versions made, as 0.2.0 did for card numbers.
 - Searching for such a number still finds the file, because `find` looks inside the files.
 
