@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## 0.3.0 - 2026-12-27
 
 - New files are listed while you work. In Claude Code, the indexes are brought up to date with every message, and Claude is told the names of files that are new, changed, moved or gone. Each is told once, and text from inside a file is never repeated. Of a long list it gets 30 names and how many more there are, and `folders update` lists the rest. Without news nothing is added. Your message waits at most 2 seconds. A slower update finishes in the background, and its files are told with a later message.
 - `folders find` lists the new files it sees, also in Codex, Cursor and other agents. If it can't write, or another run is busy, it only searches.
