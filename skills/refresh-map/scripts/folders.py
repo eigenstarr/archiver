@@ -1250,8 +1250,14 @@ def cut(s):
     return s if len(s) <= 183 else f"{s[:80]}...{s[-100:]}"
 
 
+def quote(s):
+    """In quotes, so that a shell takes it for one name and runs nothing in it, and a command takes no name for an option."""
+    s = "./" * s.startswith("-") + s
+    return shlex.quote(s) if {*s} & {*'"$`\\!'} else f'"{s}"'
+
+
 def shown(path):
-    return f'"{cut(clean(path))}"'
+    return quote(cut(clean(path)))
 
 
 def giveaway(e, about):
@@ -2290,16 +2296,10 @@ def affected(f, path, among, most=5):
     return [*out.values()][:most]
 
 
-def quoted(path):
-    """A name in a row of names, as a shell takes it."""
-    s = bare(path)
-    return shlex.quote(s) if '"' in s else f'"{s}"'
-
-
 def may_change(f, among):
     """A way to ask for the names after `may change`. It stops looking after some seconds: these are hints, and nobody should wait long for them."""
     until = time.monotonic() + 10
-    return lambda p: ", ".join(map(quoted, affected(f, p, among))) if time.monotonic() < until else ""
+    return lambda p: ", ".join(quote(bare(q)) for q in affected(f, p, among)) if time.monotonic() < until else ""
 
 
 # ---------------------------------------------------------------- reports
@@ -2570,7 +2570,7 @@ def places(root, known):
         for p in (full, full.parent.resolve() / full.name):  # as typed, then with links to the folder itself followed
             with contextlib.suppress(ValueError):  # another drive on Windows
                 tries.append(os.path.relpath(p, root).replace(os.sep, "/"))
-        tries.append(typed.strip("/"))
+        tries.append(typed.removeprefix("./").strip("/"))
         for i, way in enumerate(ways):
             if i == len(tables):  # most names are typed exactly, and then the others are not needed
                 tables.append({})
@@ -2647,7 +2647,7 @@ def still_unread(f, files, done):
     passed = [p for i, p in enumerate(s["next"]) if at and p not in done and (len(at) > 1 or i < at[0])]
     s["skipped"] = [p for p in [*(p for p in s["skipped"] if p not in passed), *passed] if p in files]
     s["next"] = sorted((p for p in files if os.path.splitext(p)[1].lower() not in OLD), key=lambda p: s["skipped"].index(p) if p in s["skipped"] else -1)[:3]
-    return [f"{count(len(files))} {'is' if len(files) == 1 else 'are'} still not read" + (f". Next: {', '.join(map(quoted, s['next']))}" if s["next"] else ", in an older Office format.")]
+    return [f"{count(len(files))} {'is' if len(files) == 1 else 'are'} still not read" + (f". Next: {', '.join(quote(bare(p)) for p in s['next'])}" if s["next"] else ", in an older Office format.")]
 
 
 def cmd_describe(a):
@@ -2686,7 +2686,7 @@ def cmd_describe(a):
         left = apart(f, f.state["news"].get("new", []))[1]  # as `update` lists them
         left = still_unread(f, left, done) if len(left) < len(before) else []
         hint = may_change(f, f.state["files"].keys() - {*done, *f.state["news"].get("new", [])})
-        hints = [f'{quoted("/" + p)} may change: {others}' for p in fresh if (others := hint(p))]
+        hints = [f'{quote("/" + bare(p))} may change: {others}' for p in fresh if (others := hint(p))]
         f.save()
     print("\n".join([f"Described {good} of {len(rows)}.", *f.failed, *(["This replaced a person's words. Put back what still holds:", *theirs] if theirs else []),
                      *(f"Only `folders find` shows it, because {d}{INDEX} is somebody else's." for d in f.foreign if d in touched),
@@ -2881,7 +2881,7 @@ def cmd_undo(a):
     start = pathlib.Path(a.dir).resolve()
     root = next((d for d in (start, *start.parents) if (d / HOME).is_dir()), start)
     if root != start:
-        sys.exit(f'This is part of a larger setup. To undo all of it, run: folders undo "{root}"')
+        sys.exit(f'This is part of a larger setup. To undo all of it, run: folders undo {quote(root.as_posix())}')
     kept, left, stuck, busy, lost, removed, seen = [], [], [], [], [], 0, set()
     with lock(root) as mine:
         f = Folder(root, writing=mine)

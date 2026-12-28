@@ -474,6 +474,62 @@ class WhatANewFileMayChange(Case):
         self.assertNotIn("damaged", self.run_tool("update"))
 
 
+@unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "needs a shell, and signs that Windows has in no name")
+class NamesInQuotes(Case):
+    """Names come from strangers, and an agent pastes what we print into a shell. It must get that one name, and nothing in it may run."""
+    NAMES = ["$(touch RAN) x", "`touch RAN` x", 'a" b', "it's $HOME x", "back\\slash", "wow!", "-x", "--limit", "$(touch RAN)`touch RAN`'\"\\!"]
+
+    def pasted(self, text):
+        """The names that a shell makes of what we printed."""
+        out = subprocess.run(["sh", "-c", f"printf '%s\\0' {text}"], cwd=self.root, capture_output=True, text=True, check=True).stdout
+        ran = self.root / "RAN"
+        self.assertFalse(ran.exists() and not ran.unlink(), text)
+        return [os.path.normpath(n) for n in out.split("\0")[:-1]]
+
+    def read(self, text, cwd=None):
+        """What `folders read` says when it is given what we printed."""
+        return subprocess.run(["sh", "-c", f'"$0" "$1" read {text}', sys.executable, str(TOOL)], cwd=cwd or self.root, capture_output=True, text=True, encoding="utf-8").stdout
+
+    def test_after_may_change(self):
+        for n in self.NAMES:
+            with self.subTest(n):
+                self.put("Post/lease.txt", "Marlow Lettings\nJo Birch"), self.move("Post/lease.txt", n), self.put("Garden/beds.txt", "watered"), self.run_tool("init"), self.run_tool("update")
+                self.put("Post/letter.txt", f"Marlow Lettings\nA new rent for Jo Birch\n{n}")
+                printed = re.search("may change: (.*)", self.run_tool("update"))[1]
+                self.assertEqual(self.pasted(printed), [n])
+                for where in (self.root, self.root / "Garden"):
+                    self.assertIn("Marlow Lettings\nJo Birch", self.read(printed, where))
+                (self.root / n).unlink(), (self.root / "Post/letter.txt").unlink()
+
+    def test_after_next_and_before_may_change(self):
+        for n in self.NAMES:
+            with self.subTest(n):
+                self.put("Taxes/notes.txt", "W-2 of Jo Birch is missing"), self.put("a.png", "\0a"), self.put(n + ".png", "\0b" + n), self.run_tool("init"), self.run_tool("update")
+                self.assertEqual(self.pasted(re.search("Next: (.*)", self.run_tool("describe", "a.png", "A photo"))[1]), [n + ".png"])
+                printed = re.search("(.*) may change:", self.run_tool("describe", stdin=f"{n}.png | W-2 2025, Jo Birch\n"))[1]
+                self.assertEqual(self.pasted(printed), [f"/{n}.png"])
+                self.assertIn(f"=== {n}.png", self.read(printed))
+                (self.root / (n + ".png")).unlink(), self.run_tool("undo")
+
+    def test_in_the_notes(self):
+        self.put("a.txt"), self.run_tool("init"), self.run_tool("update")
+        for n in self.NAMES:
+            with self.subTest(n):
+                self.put(n, f"The text of {n}")
+                printed = re.search("New:\n  (.*)", self.message())[1]
+                self.assertEqual(self.pasted(printed), [n.replace('"', "'")])  # so that no name ends its own quote
+                self.assertIn(f"The text of {n}", self.read(printed))
+                self.run_tool("update")
+
+    def test_in_what_undo_tells_you_to_run(self):
+        for n in self.NAMES:
+            with self.subTest(n):
+                self.put(f"{n}/part/a.txt"), self.run_tool("init", f"./{n}")
+                said = subprocess.run([sys.executable, str(TOOL), "undo", str(self.root / n / "part")], cwd=self.root, capture_output=True, text=True, encoding="utf-8").stderr
+                self.assertEqual(self.pasted(said.partition("folders undo ")[2].strip()), [str(self.root / n)])
+                shutil.rmtree(self.root / n)
+
+
 class PdfsWithoutPdftotext(Case):
     WHY = "PDFs were not read, because pdftotext is not installed. It is part of Poppler."
     HEADING = NotReadYet.HEADING
