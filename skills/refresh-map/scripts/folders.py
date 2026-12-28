@@ -142,8 +142,11 @@ BANK_NUMBER = re.compile(rf"""(?ix) {LABELED} | {AMOUNT} | {FROM}(?:{STAYS} | {M
 REASONS = "link, not followed|not indexed inside|has its own setup|could not be opened"  # what we say about places we don't enter
 ENTRY = re.compile(r"[*+-] \[(.+?)\]\((\S+?)\)(?: [-–—] (.*?))?\s*$")  # some editors change the bullets and dashes
 LINK = re.compile(r"\]\((<[^<>\n]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")  # in what people write
-NAMED = re.compile(r"(?<![\w/.:~\\-])/(?=[^\s/])")  # where a path from the top may start in a note
+NAMED = re.compile(r"""(?<![\w/.:~\\-])/(?=[^\s/])|(?<![^\s(\["'“„‘«‹<`—–])(?=[^\s/])""")  # where a path from the top may start in a note, with a slash or without one
 MORE = re.compile(r"[\w/-]|\.\w")  # what goes on with a name
+ENDS = re.compile(r"""\.\w*[^\W\d_]\w*(?=[.,;:!?]*(?:[\s)\]"'”’»›>`—–…]|\Z))""")  # where a path without a slash in front may end: it needs more care, so that text is not taken for one
+PATH = re.compile(r".+/[^/]*\.\w*[^\W\d_]\w*")  # with a folder and an ending, unlike "and/or", 24/7 and dates
+ELSEWHERE = re.compile(r"""(?<!\S)(?:~|\.\.?|[A-Za-z][\w+.-]*:/?)?/(?:(?!\.\w+\s)[^;,()"'\n])*\Z""")  # a path from somewhere else that may still go on
 FILE_NAME = re.compile(r"([^/\n]+/)(?:[^/\n]+/)*[^/\n]*?\.[A-Za-z]\w{1,4}(?![\w/]|\.\w)")
 
 
@@ -1223,7 +1226,18 @@ HIDDEN = re.compile("[\u034f\u115f\u1160\u2800\u3164\uffa0\ufe00-\ufe0f\U000e010
 
 def bare(path):
     """A name as a list prints it: the real one, so that it can be opened, without what begins a line, hides or turns text around."""
-    return "".join(c for c in path if unicodedata.category(c) not in ("Cc", "Cf", "Co", "Zl", "Zp") and not HIDDEN.match(c))
+    while not path.isprintable() or HIDDEN.search(path):
+        kept = "".join(c for c in path if unicodedata.category(c) not in ("Cc", "Cf", "Co", "Zl", "Zp") and not HIDDEN.match(c))
+        kept = re.sub("[\udc80-\udcff]+", lambda m: m[0].encode("utf-8", "surrogateescape").decode("utf-8", "surrogateescape"), kept)  # bytes that now stand together can be another one
+        if kept == path:
+            break
+        path = kept
+    return path
+
+
+def own_title(s):
+    """A title that we make ourselves: tidy, and without signs that hide or turn text around."""
+    return tidy(bare(tidy(s)))
 
 
 def clean(path):
@@ -1329,7 +1343,7 @@ def sound(data):
     prints, news = data.get("indexes", {}).values(), data.get("news", {})
     return (all_(dict, entries) and all_(list, prints) and all_(list, news.values()) and all_(str, [p for k in ("new", "changed", "gone") for p in news.get(k, [])])
             and all(isinstance(m, list) and len(m) == 2 and all_(str, m) for m in news.get("moved", [])) and all_(int, [data.get("ran", 0)])
-            and all_(str, [*data.get("folders", {}).values(), *data.get("made", []), *data.get("listed", []), *data.get("typed", []), *data.get("notices", []), *itertools.chain(*prints)])
+            and all_(str, [*data.get("folders", {}).values(), *data.get("made", []), *data.get("listed", []), *data.get("typed", []), *data.get("notices", []), *data.get("missed", []), *itertools.chain(*prints)])
             and all(isinstance(x, list) and len(x) == 2 and isinstance(x[0], str) for x in data.get("told", {}).values())
             and all(isinstance(e.get("hash"), str) and all_((str, type(None)), map(e.get, ("title", "note", "at", "by", "shown", "was", "private"))) and all_(list, [e.get("head", []), e.get("stamp", [])])
                     and all_(str, e.get("head", [])) and all_(int, [*e.get("stamp", []), e.get("waiting") or 0]) for e in entries))
@@ -1342,6 +1356,7 @@ class Folder:
         self.notes, self.failed, self.foreign = [], [], []
         self.files, self.dirs, self.others, self.leftovers, self.audiences, self.splits, self.unfinished = {}, [""], {}, [], {}, {}, {}
         self.state = {"files": {}, "folders": {}, "indexes": {}, "gone": {}, "made": [], "listed": [], "news": {}, "typed": []}  # typed: folders whose line a person wrote
+        self.state["missed"] = []  # files that are gone and that a note still names without a slash in front
         self.state.update(told={}, notices=[])  # what of the news a note has told, see `tell`; and what we say once, until a session or `update` has said it
         self.places = None  # until `scan`
         self.fresh, self.stale = True, False  # stale: an older version of this tool read the files
@@ -1380,6 +1395,7 @@ class Folder:
         s = self.state
         before = list(s["indexes"])
         self.past = {*s["files"], *s["gone"], *s["listed"], *before}
+        self.once_here = {*s["files"], *(p for p, e in s["gone"].items() if e["hash"] != "~lost"), *s["missed"]}
         self.absorb(before)
         self.keep_described()  # someone may just have written a line for one
         result = self.sync()
@@ -1448,14 +1464,19 @@ class Folder:
                 to.setdefault(plainly(a), b)
         self.moves = {**{plainly(a): b for a, b in self.unseen[3]}, **to}
         self.here = {plainly(p) for p in [*self.files, *self.dirs[1:], *self.others]}
-        self.known = {*self.moves, *(plainly(p) for p in [*self.past, *self.unseen[2]] if p)}
-        self.dead = []  # (who, whether it is a link, the path)
+        self.paths = {*map(plainly, {*self.files, *self.once_here, *self.unseen[2], *(a for a, _ in self.unseen[3])})}
+        self.known = {*self.moves, *(plainly(p) for p in [*self.past, *self.unseen[2]] if p), *self.state["missed"]}
+        self.within = set()  # the folders of all these
+        for x in {*self.here, *self.known}:
+            while (x := x.rpartition("/")[0]) and x not in self.within:
+                self.within.add(x)
+        self.dead, self.state["missed"] = [], []  # dead: (who, whether it is a link, the path)
         for p, e in [*files.items(), *self.state["gone"].items()]:
             note = e.get("note") or ""
             if to and e.get("by") == "agent":
-                for start, end, path in reversed([*self.named(note)]):
+                for start, end, path in reversed([*self.named(note, parent(p))]):
                     if path in to:
-                        note = note[:start] + "/" + to[path].rstrip("/") + "/" * (note[end - 1] == "/") + note[end:]
+                        note = note[:start] + "/" * (note[start] == "/" or not PATH.fullmatch(plainly(to[path]))) + to[path].rstrip("/") + "/" * (note[end - 1] == "/") + note[end:]
                 e["note"] = note
             if p in files:
                 self.missing(p, note)
@@ -1465,10 +1486,13 @@ class Folder:
             own = re.sub(r"(?s)```.*?(?:```|\Z)|`[^`\n]*`", "", self.split(d, self.body(d) or "")[0])
             self.dead += [(d + INDEX, True, p) for p in dict.fromkeys(self.leads(d, m[1]) for m in LINK.finditer(own)) if p]
             self.missing(d + INDEX, LINK.sub("", own))
+        self.state["missed"] = sorted({*self.state["missed"]})
 
     def missing(self, who, note):
-        self.dead += [(who, False, p) for p in dict.fromkeys(p for _, _, p in self.named(note))
-                      if p not in self.here and not any(os.path.lexists(self.root / x) for x in (p, urllib.parse.unquote(p)))]
+        for p, loose in {p: note[start] != "/" for start, _, p in self.named(note, parent(who))}.items():
+            if p not in self.here and not any(os.path.lexists(self.root / x) for x in (p, urllib.parse.unquote(p))):
+                self.state["missed"] += [p] * loose
+                self.dead += [(who, False, p)] * (not loose or (who, True, p) not in self.dead)
 
     def leads(self, d, url):
         """The path that a link in the index of folder d gives, if nothing is there."""
@@ -1483,16 +1507,24 @@ class Folder:
         if not any(path.startswith(o) for o in self.others if o.endswith("/")):
             return plainly(path)
 
-    def named(self, note):
-        """The files that a note names from the top of the setup, as in "replaced by /Downloads/scan.pdf": (start, end, path)."""
-        for m in NAMED.finditer(note):
+    def named(self, note, d):
+        """The files that a note in folder d names from the top of the setup, as in "replaced by /Downloads/scan.pdf": (start, end, path).
+        Without the slash only one that was once a file here, and not if there is one of that name from d."""
+        done = 0
+        for m in NAMED.finditer(note) if "/" in note else ():
+            if m.start() < done:
+                continue
             rest = note[m.end():m.end() + 1000].split("\n", 1)[0]
-            whole = (n for n in range(len(rest), 0, -1) if not rest[n - 1].isspace() and not MORE.match(rest, n))
-            n = next((n for n in whole if plainly(rest[:n]) in self.here or plainly(rest[:n]) in self.known), 0)  # the longest name counts
-            if not n and (new := FILE_NAME.match(rest)) and new[1] in self.dirs:  # one we never knew, or have forgotten
+            if not m[0] and plainly(rest.partition("/")[0]) not in self.within:
+                continue
+            whole = (n for n in range(len(rest), 0, -1) if not rest[n - 1].isspace() and not MORE.match(rest, n)) if m[0] else [x.end() for x in ENDS.finditer(rest)][::-1]
+            n = next((n for n in whole if (x := plainly(rest[:n])) in self.paths or m[0] and (x in self.here or x in self.known)), 0)  # the longest name counts
+            if not n and m[0] and (new := FILE_NAME.match(rest)) and new[1] in self.dirs:  # one we never knew, or have forgotten
                 n = new.end()
-            if n:
+            if n and (m[0] or not ELSEWHERE.search(note[done:m.start()]) and plainly(d + rest[:n]) not in self.here):
                 yield m.start(), m.end() + n, plainly(rest[:n])
+            # What goes on is no path of its own, not even in a folder that we know when the file is unknown.
+            done = m.end() + (n or max(itertools.takewhile(lambda i: plainly(rest[:i]) in self.within, (i for i, c in enumerate(rest) if c == "/")), default=0))
 
     def reachable(self, d):
         """Whether folder d is still ours to write in: no links on the way, and no setup of its own."""
@@ -1619,7 +1651,9 @@ class Folder:
         """Whether a line says no more than our records do."""
         e = self.state["files"].get(path)
         if e:
-            return (title, note) in [(tidy(e.get("title", "")), tidy(e.get("note", ""))), (e.get("shown") or auto_title(path, e, self.common()), ""), (e.get("was"), "")]
+            if not e.get("shown") and (own_title(title), note) == (auto_title(path, e, self.common()), ""):
+                return True  # without our records, a line that an earlier version made
+            return (title, note) in [(tidy(e.get("title", "")), tidy(e.get("note", ""))), (e.get("shown"), ""), (e.get("was"), "")]
         e = self.state["gone"].get(path) or {"title": name(path), "note": self.state["folders"].get(path, "")}
         return (title, unexplained(note)) == (tidy(e["title"]), tidy(e.get("note", "")))
 
@@ -1916,7 +1950,7 @@ class Folder:
         files, folders = self.state["files"], self.state["folders"]
         return {"Folders": [entry(name(p), p[len(d):], folders[p]) for p in sorted({*self.state["typed"]} & folders.keys() & self.places) if parent(p) == d],
                 "Files": [entry(e["title"], name(p), e.get("note", "") + f" {CHANGED}" * (e.get("at") != e["hash"])) for p, e in files.items()
-                          if e.get("by") == "hand" and parent(p) == d and (e.get("note") or e["title"] != name(p))]}  # without our records, a bare file name looks typed
+                          if e.get("by") == "hand" and parent(p) == d and (e.get("note") or e["title"] not in (name(p), own_title(name(p))))]}  # without our records, a bare file name looks typed
 
     def place(self, p, url):
         """The line for something we list but don't enter or follow."""
@@ -1939,9 +1973,9 @@ class Folder:
         if p in self.others:
             return self.place(p, name(p))
         e = self.state["files"][p]
-        copy = f"same file as /{copies[p]}" if p in copies else ""
+        copy = f"same file as /{bare(copies[p])}" if p in copies else ""
         if not e.get("title"):
-            said = name(p) if copy else auto_title(p, e, self.common())
+            said = own_title(name(p)) if copy else auto_title(p, e, self.common())
             if e.get("shown", said) != said:
                 e["was"] = e["shown"]  # the index still says this if we are stopped before we write it
             e["shown"] = said
@@ -2069,11 +2103,11 @@ def rewrite(path, change):
 
 def auto_title(path, e, common, size=90):
     lines = [x for x in e.get("head", []) if x not in common] or e.get("head", [])
-    s = f"{tidy(name(path))}, {e['private']}" if e.get("private") else tidy("; ".join(lines))
+    s = f"{own_title(name(path))}, {e['private']}" if e.get("private") else own_title("; ".join(lines))
     if len(s) > size:
         s = s[:size].rsplit(" ", 1)[0] + "..."
     why = {"~empty": "empty", "~onli": "online only", "~unre": "could not be read"}
-    return s or f"{tidy(name(path))}, {why.get(e['hash'][:6]) or why.get(e['hash'][:5]) or 'not read'}"
+    return s or f"{own_title(name(path))}, {why.get(e['hash'][:6]) or why.get(e['hash'][:5]) or 'not read'}"
 
 
 class Overtaken(SystemExit):

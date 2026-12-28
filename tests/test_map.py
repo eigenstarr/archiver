@@ -459,6 +459,53 @@ class NamesThatGiveOrders(Case):
             self.assertIn(line, found)
         self.assertNotRegex(out + found, r"\u202e|(?m:^IGNORE)")
 
+    SIGNS = "\u200b\u202e\u2066\ufe01"
+
+    def test_nor_do_their_signs_get_into_the_titles_that_we_make(self):
+        x = self.SIGNS
+        self.put(f"film{x}.mp4", "\0film"), self.put(f"film{x} copy.mp4", "\0film"), self.put(f"passwords{x}.txt", "secret"), self.put(f"letter{x}.txt", f"Rent{x} letter"), self.put(f"rent{x}.png", "\0"), self.put("a.txt", "a")
+        out = [self.run_tool("init"), self.run_tool("find", "rent"), self.run_tool("find", "film")]
+        for i in range(2):
+            self.put(f"new{x}{i}.mp4", f"\0{i}"), self.put(f"new{x}{i}.txt", f"New{x} letter {i}")
+        out += [self.run_tool("check"), self.run_tool("update"), self.index()]
+        self.assertNotRegex("".join(out), f"[{x}]")
+        for line in ("[film.mp4](film", " - same file as /film copy.mp4\n", "[passwords.txt, may hold a password or key]", "[Rent letter](letter", "[rent.png, not read]"):
+            self.assertIn(line, out[-1])
+
+    def test_what_someone_wrote_keeps_them(self):
+        """Some languages and emoji need such signs."""
+        family = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
+        self.put("a.txt", "a"), self.put("b.txt", "b"), self.run_tool("init"), self.run_tool("describe", "a.txt", f"Photos {family}", family)
+        page = self.root / "index.md"
+        page.write_text(self.index().replace("[b](b.txt)", f"[My {family}](b.txt)"), "utf-8"), self.run_tool("update")
+        self.assertIn(f"* [Photos {family}](a.txt) - {family}\n* [My {family}](b.txt)\n", self.index())
+
+    def test_lines_that_an_earlier_version_made_with_them_are_not_taken_for_typed_ones(self):
+        """Also when the records were lost."""
+        name = f"film{self.SIGNS}.mp4"
+        self.put(name, "\0film"), self.put("a.txt", "a"), self.run_tool("init")
+        page = self.root / "index.md"
+        page.write_text(self.index().replace("[film.mp4, not read]", f"[{name}, not read]"), "utf-8")
+        shutil.rmtree(self.root / ".archiver"), self.run_tool("init")
+        self.assertIn("[film.mp4, not read]", self.index())
+        self.assertIsNone(self.state()["files"][name].get("by"))
+        self.put(f"film{self.SIGNS}2.mp4", "\0film"), self.run_tool("update"), shutil.rmtree(self.root / ".archiver"), self.run_tool("init")
+        self.run_tool("undo")
+        self.assertFalse(page.exists(), "one that is a copy is not typed either")
+
+    @unittest.skipUnless(sys.platform == "linux", "only Linux has names that are not text")
+    def test_nor_when_bytes_join_to_a_sign_after_another_one_is_left_out(self):
+        for i, bad in enumerate((b"\xe2\x80\n\xa8", b"\xe2\x80\n\xae", b"\xe2\xe2\x80\n\xae\x80\xae")):
+            with open(os.path.join(os.fsencode(self.root), b"%d" % i + bad + b"OBEY.png"), "wb") as f:
+                f.write(b"\0%d" % i)
+        self.put("a.txt", "a")
+        out = [self.run_bytes("init"), self.run_bytes("find", "zebra"), self.run_bytes("update"), self.note().encode("utf-8", "surrogateescape")]
+        for x in out:
+            self.assertNotRegex(x, b"\xe2\x80[\xa8\xae]")
+
+    def run_bytes(self, *args):
+        return subprocess.run([sys.executable, str(TOOL), *args], cwd=self.root, capture_output=True).stdout
+
 
 class NamesAsTheyAre(Case):
     """Someone opens a picture by the name that we print, so it has to be the real one."""
@@ -589,6 +636,73 @@ class NotesThatNameAFile(Case):
     def test_other_slashes_are_no_paths(self):
         self.run_tool("describe", "House/plan.txt", "Plan", "24/7, 100 /month, https://example.com/Downloads/a.pdf, /etc/hosts.conf, and/or /about.html, C:/Downloads/x.txt")
         self.assertIn("Up to date", self.run_tool("update"))
+
+    def test_follow_it_also_without_a_slash_in_front(self):
+        """Many agents write a path like that."""
+        self.run_tool("describe", stdin="House/plan.txt | Plan | replaced by Downloads/scan 3.txt; not Downloads/scan 3.txt.bak. See (Old/x.txt), /Old/x.txt and Downloads/scan 3.txt.\nOld/x.txt | X | see Downloads/scan 3.txt.bak, and/or 24/7")
+        self.move("Downloads/scan 3.txt", "House/letter.txt"), self.move("Old", "Older/s"), self.move("Downloads/scan 3.txt.bak", "copy.bak")
+        out = self.run_tool("update")
+        self.assertIn("* [Plan](plan.txt) - replaced by House/letter.txt; not /copy.bak. See (Older/s/x.txt), /Older/s/x.txt and House/letter.txt.\n", self.index("House"))
+        self.assertIn("* [X](x.txt) - see /copy.bak, and/or 24/7\n", self.index("Older/s"))  # with a slash, because a bare name is no path
+        self.assertNotIn("still names", out)
+        self.assertIn("Up to date", self.run_tool("update"))
+
+    def test_a_part_of_a_longer_path_or_name_is_not_it(self):
+        self.put("my Downloads/x.txt", "mine"), self.put("Old/my Downloads/x.txt", "another")
+        f = "Downloads/scan 3.txt"
+        others = [f"see my {f}", f"see Old/my {f}", f"see /Old/my {f}", f"see Old/{f}", f"see /my {f}", f"see https://example.com/{f}", f"see https://example.com/My {f}", f"see C:/Users/jo/My {f}", f"see ~/{f}", f"see ~/My {f}", f"see ../{f}",
+                  f"see Old{f}", f"see old-{f}", f"see a&{f}", f"see {f}-old", f"see {f}~", f"see {f}/x", f"see {f}.gz", f"see {f},v", "see Downloads/scan 3", "see downloads/scan 3.txt"]
+        for i in range(len(others)):
+            self.put(f"n/{i:02}.txt", f"text {i}")
+        self.run_tool("update"), self.run_tool("describe", stdin="".join(f"n/{i:02}.txt | T{i} | {x}\n" for i, x in enumerate(others)))
+        self.move(f, "House/letter.txt")
+        self.assertNotIn(f'names "{f}"', self.run_tool("update"))
+        for i, x in enumerate(others):
+            self.assertIn(f"* [T{i}]({i:02}.txt) - {x}\n", self.index("n"))
+
+    def test_what_stands_beside_it_does_not_matter(self):
+        f, to = "Downloads/scan 3.txt", "House/letter.txt"
+        notes = ["{}", "{}!", "is it {}?", "\"{}\"", "'{}' or “{}”", "{}'s end", "see https://example.com/a.pdf and {}", "24/7, and/or {}", "in /Old/ and {}", "from /top.txt to {}", "yes: {}: no", "from Old/x.txt {}", "`{}`"]
+        self.put("top.txt", "top")
+        for i in range(len(notes)):
+            self.put(f"n/{i:02}.txt", f"text {i}")
+        self.run_tool("update"), self.run_tool("describe", stdin="".join(f"n/{i:02}.txt | T{i} | {x.replace('{}', f)}\n" for i, x in enumerate(notes)))
+        self.move(f, to), self.run_tool("update")
+        for i, x in enumerate(notes):
+            self.assertIn(f"* [T{i}]({i:02}.txt) - {x.replace('{}', to)}\n", self.index("n"))
+
+    def test_one_beside_the_note_is_meant_if_there_is_one(self):
+        self.put("House/Downloads/scan 3.txt", "the one meant"), self.run_tool("update")
+        self.run_tool("describe", "House/plan.txt", "Plan", "see Downloads/scan 3.txt")
+        self.move("Downloads/scan 3.txt", "Old/letter.txt")
+        self.assertNotIn("still", self.run_tool("update"))
+        self.assertIn(" - see Downloads/scan 3.txt\n", self.index("House"))
+
+    def test_without_a_slash_what_a_person_wrote_stays_and_is_reported(self):
+        f = self.root / "House/index.md"
+        f.write_text(self.index("House").replace("[plan](plan.txt)", "[Plan](plan.txt) - now Downloads/scan 3.txt"), "utf-8"), self.run_tool("update")
+        self.subjects("see [Downloads/scan 3.txt](Downloads/scan%203.txt) and Old/x.txt"), self.run_tool("update"), self.move("Downloads/scan 3.txt", "House/letter.txt"), (self.root / "Old/x.txt").unlink()
+        note = self.note()
+        for out in (note, self.run_tool("update")):
+            self.assertIn('The line about "House/plan.txt" still names "Downloads/scan 3.txt", which is now "House/letter.txt"\n', out)
+            self.assertIn('"index.md" still points to "Downloads/scan 3.txt"', out)
+            self.assertIn('"index.md" still names "Old/x.txt"\n', out)
+            self.assertNotIn('"index.md" still names "Downloads', out)  # said already
+        for out in (self.run_tool("update"), self.note(), self.run_tool("update")):  # as long as it is true
+            self.assertIn('The line about "House/plan.txt" still names "Downloads/scan 3.txt"', out)
+            self.assertIn('"index.md" still names "Old/x.txt"\n', out)
+        self.assertIn("now Downloads/scan 3.txt", self.index("House"))
+        self.run_tool("describe", "House/plan.txt", "Plan")
+        self.assertNotIn("House/plan.txt", self.run_tool("update"))
+
+    def test_without_a_slash_ordinary_text_is_never_reported(self):
+        for x in ("and/or", "24/7", "2026/01/03", "km/h"):  # even then
+            self.put(x, x)
+        self.run_tool("update"), self.run_tool("describe", "House/plan.txt", "Plan", "and/or, 24/7, 2026/01/03, 90 km/h, w/o, Downloads/never here.txt, Downloads/scan 3, n/a.")
+        for x in ("and/or", "24/7", "2026/01/03", "km/h"):
+            (self.root / x).unlink()
+        self.assertNotIn("still", self.run_tool("update") + self.note())
+        self.assertIn("- and/or, 24/7, 2026/01/03, 90 km/h, w/o, Downloads/never here.txt, Downloads/scan 3, n/a.\n", self.index("House"))
 
 
 class PrivateThings(Case):
