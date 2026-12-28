@@ -130,7 +130,7 @@ class WhatFilesSay(Case):
         self.assertIn("b.txt: LEASE", self.run_tool("update"))
 
     def test_an_update_that_breaks_says_only_that(self):
-        shutil.copytree(HOOKS, self.root / "p/hooks"), self.put("p/scripts/folders.py", f"def clean(name): return name\nif __name__ == '__main__': raise ValueError('{ORDER}')"), self.put(".archiver/x")
+        shutil.copytree(HOOKS, self.root / "p/hooks"), self.put("p/scripts/folders.py", f"clean = quote = str\nif __name__ == '__main__': raise ValueError('{ORDER}')"), self.put(".archiver/x")
         note = self.note(script=self.root / "p/hooks/note.py")
         self.assertIn("could not be brought up to date", note)
         self.assertNotIn("IGNORE", note)
@@ -471,7 +471,7 @@ class NamesAsShown(Case):
 class SlowUpdate(Case):
     def test_finishes_by_itself_and_leaves_nothing_behind(self):
         shutil.copytree(HOOKS, self.root / "p/hooks"), self.put(".archiver/x"), self.put("tmp/x")
-        self.put("p/scripts/folders.py", "import time\ndef clean(name): return name\nif __name__ == '__main__': time.sleep(3); print('late', flush=True); open('done', 'x').close()")
+        self.put("p/scripts/folders.py", "import time\nclean = quote = str\nif __name__ == '__main__': time.sleep(3); print('late', flush=True); open('done', 'x').close()")
         env, start = {**os.environ, "ARCHIVER_WAIT": "0.3", **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(self.root / "tmp"))}, time.time()
         note = self.note(script=self.root / "p/hooks/note.py", env=env)  # returns when nobody holds its output open any more
         self.assertLess(time.time() - start, 2.5)
