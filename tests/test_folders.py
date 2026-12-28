@@ -113,7 +113,7 @@ class Indexes(Case):
             self.assertIn("part.txt", text)
             self.assertIn("partial", text)
         (self.root / "a.pdf.crdownload").rename(self.root / "a.pdf")
-        self.assertIn("New:\n  a.pdf", self.run_tool("update"))
+        self.assertIn("  a.pdf (new)\n", self.run_tool("update"))
         self.assertIn("(a.pdf)", self.index())
 
     def test_exact_copies_are_named_as_copies(self):
