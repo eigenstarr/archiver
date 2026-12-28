@@ -1,5 +1,14 @@
 # Changes
 
+## 0.5.0 - 2026-12-28
+
+- Security: a file name with special characters could make a shell run a command, if the name was pasted there as `folders` or a note of the session printed it. 0.4.0 and earlier versions are affected. Such names now stand in quotes that a shell leaves alone.
+- `folders update` and `folders check` name, under each new or changed file, up to five older files that it may make untrue: `may change: "House/lease.pdf", "House/plan.txt"`. `folders describe` does the same for a scan, a photo or a new file that was just described. A W-2 that arrives, for example, points to the note that calls it missing. It is a hint, made by the script without AI from the words that both files have, such as names, forms and policy numbers. Of a series of three or more, such as monthly receipts, it names one at most. One more paper of a series mostly gets no such line: only if its first lines have a word for change that most of the others lack, such as "new", "instead" or "goes up", or share a name or number with an older file that most of the others lack. So a changed price without such a word goes unnoticed. A scan that nobody has described yet has no text to compare, so it is neither named nor gets such a line. The notes at the start of a session and with a message stay as they were.
+- When you ask Claude to bring the map up to date, it looks at those files first and corrects what is no longer true.
+- Two different files in one folder can have names that look the same, for example when a Mac put a narrow space into one of them. `folders update`, `check` and `describe` now say so when one of them is new, changed or not read yet, and, where there is a safe way, what to type in a shell to reach the right one. Before, Claude could describe one as a copy of the other.
+- A line break in a file name no longer starts a line of its own in what `read`, `describe`, `new` and `undo` print, and signs that turn text around are left out there too.
+- A scan or photo that was passed over is named last by `folders describe`, and no longer first each time.
+
 ## 0.4.0 - 2026-12-28
 
 - `folders update` and `folders check` end with the files that nobody has read yet: scans, photos and older Office files. They stay on this list until they are described. Files that are only online are not on it, nor are exact copies of a described one. It shows 30 at a time, the newest first. One that is new since the last update stands at the top, marked `(new)`, and no longer under `New`. The note at the start of a session only says how many there are.
