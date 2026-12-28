@@ -77,14 +77,14 @@ We made the folders and the questions ourselves, so your numbers will differ. Th
 ## What it can read
 
 - **Yes:** Word, Excel, PowerPoint, PDF, OpenDocument, rich text (`.rtf`), emails saved as `.eml` with their attachments, web pages and plain text.
-- **Only by looking:** scans and photos, which are listed as `not read` until Claude looks at them.
+- **Only by looking:** scans and photos. They stay on a list of files not read yet until Claude has looked at them, which it does when you ask it to bring the map up to date.
 - **No:** files with a password, older Office and Outlook files (`.doc`, `.xls`, `.ppt`, `.msg`), and Google documents that are only links (`.gdoc`). Save them in a newer format first.
 - **Only in part:** charts. Their titles and names are read, but not their figures, and Claude is told so.
 - **Missed without a warning:** pictures inside Office files, and shapes, headers and footers on an Excel sheet.
 
 ## Good to know
 
-- **A map can be out of date.** New files are listed by themselves, by their first words. The script marks a file that has changed since it was described. It can't tell that a new letter overrules an old contract. For that, ask Claude to bring the map up to date.
+- **A map can be out of date.** New files are listed by themselves, by their first words. The script marks a file that has changed since it was described. It can't tell that a new letter overrules an old contract. For that, ask Claude to bring the map up to date. If the new letter is a scan, Claude can still miss older notes that it makes untrue, so tell it what you know has changed.
 - **Windows is less tried.** The script is tested there, and on Linux and macOS. The plugin has not been tried on Windows yet.
 
 ## Without Claude
