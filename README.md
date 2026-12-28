@@ -84,7 +84,7 @@ We made the folders and the questions ourselves, so your numbers will differ. Th
 
 ## Good to know
 
-- **A map can be out of date.** New files are listed by themselves, by their first words. The script marks a file that has changed since it was described. It can't tell that a new letter overrules an old contract. For that, ask Claude to bring the map up to date. If the new letter is a scan, Claude can still miss older notes that it makes untrue, so tell it what you know has changed.
+- **A map can be out of date.** New files are listed by themselves, by their first words. The script marks a file that has changed since it was described. It can name older files that a new letter may overrule, but that is a guess from the words they share: it names some that are still right, and misses others. Whether an old contract still holds, only Claude can say after reading. For that, ask it to bring the map up to date, and tell it what you know has changed.
 - **Windows is less tried.** The script is tested there, and on Linux and macOS. The plugin has not been tried on Windows yet.
 
 ## Without Claude

@@ -1,6 +1,6 @@
 {
   "name": "archiver",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Teaches Claude to keep ordinary folders easy to find things in: an index in every folder, a header on every file it makes, and your own files left alone.",
   "author": { "name": "eigenstarr" },
   "license": "MIT",
