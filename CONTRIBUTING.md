@@ -1,10 +1,9 @@
 # Contributing
 
-Everyone is welcome. Three kinds of help matter most:
+Everyone is welcome. Two kinds of help matter most:
 
 1. **A folder that breaks it.** Open an issue and describe the mess: file types, naming habits, what the agent got wrong. Please invent the names and numbers. Never post real documents.
-2. **Another test folder.** We have two, both invented: a company and a family's papers. A school or a research group would tell us more. `benchmark/corpus.py` and `benchmark/household/` show the pattern.
-3. **A better skill.** Change the wording, run the skill tests in `evals/`, and show the numbers before and after.
+2. **A better skill.** Change the wording, try it on an invented folder, and say what got better and what got worse.
 
 ## Before you open a pull request
 
@@ -17,5 +16,6 @@ python3 tests
 - Every fix starts with a test that fails without it.
 - Skills stay short. Their text costs tokens in every session.
 - Report results that go against us too.
+- Keep the repository small. It holds what Archiver needs to run, its tests, the pages people read, and the runs behind our numbers. Plans, test folders and benchmark code stay out. A test checks this.
 
-[benchmark/README.md](benchmark/README.md) explains how to rerun the measurements. They use real model sessions and cost real money: about $10 for one full round.
+The runs behind our numbers are in [`benchmark/results`](benchmark/results). Please leave them as they are. Kept with version 0.3.0: the [code and questions](https://github.com/eigenstarr/archiver/tree/v0.3.0/benchmark) that made them, the [design notes](https://github.com/eigenstarr/archiver/blob/v0.3.0/docs/DESIGN.md), the [roadmap](https://github.com/eigenstarr/archiver/blob/v0.3.0/docs/ROADMAP.md) and the [skill test cases](https://github.com/eigenstarr/archiver/tree/v0.3.0/evals).
