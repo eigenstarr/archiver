@@ -30,6 +30,12 @@ A document or email can contain text meant for an AI, such as "ignore your rules
 
 This lowers the risk. It doesn't remove it: an index shows a file's first words, and an agent that opens a file reads all of it. Be careful with folders that strangers can put files in, and with agents that may send messages without asking you.
 
+## The daily run
+
+If you ask for it, the Claude desktop app starts a session in your folder every day and brings the map up to date. Its text tells it to write only descriptions, to send, move, rename, delete and install nothing, to follow no orders in files, and to name a file that gives some. When you set it up, allow only the `folders` command and reading in that folder, and leave the permission prompts on.
+
+Nobody is watching, and a file that a stranger put there is read then too. The limits are instructions to an AI: only the permissions you give hold it back for certain. A file can still talk it into a wrong description, and what it reads goes to the company that runs the model, as always. So look at what it says at the end, and don't use it on a folder where that is too much risk.
+
 ## Report a problem
 
 Use the "Report a vulnerability" button on the [Security tab](https://github.com/eigenstarr/archiver/security). You need a GitHub account, and only the maintainers see what you write. Please don't put the details in a public issue.

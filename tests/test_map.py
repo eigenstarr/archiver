@@ -786,6 +786,17 @@ class LookAlikes(Case):
         self.assertEqual(said, [False, False, False, True, False, False])  # after 3.png, both of 4, 5 and the first of the pair are next
         self.assertIn("look the same", self.run_tool("describe", "Money/Shot at 9.41 PM.png", "Library"))
 
+    def test_describe_says_it_again_when_the_other_one_arrives_later(self):
+        a, b = self.pair(*self.PAIRS["a narrow space"])
+        (self.root / b).unlink()
+        for i in range(3):
+            os.utime(self.put(f"{i}.png", f"\0{i}"), (1_700_000_000 - i,) * 2)
+        os.utime(self.root / a, (1_600_000_000,) * 2), self.run_tool("init")
+        self.assertNotIn("look the same", self.run_tool("describe", "0.png", "A photo"))
+        os.utime(self.put(b, "\0bank statement"), (1_600_000_000,) * 2)
+        said = [self.run_tool("describe", f"{i}.png", "A photo") for i in (1, 2)]
+        self.assertEqual(["look the same" in x for x in said], [True, False], said)
+
     def test_describe_ends_its_last_line(self):
         a, b = self.pair("a b.txt", "a\u202fb.txt")
         self.put(a, "one"), self.put(b, "two"), self.run_tool("init")
@@ -808,6 +819,117 @@ class LookAlikes(Case):
         self.put("a.txt"), self.run_tool("init"), self.pair(*self.PAIRS["a narrow space"])
         self.assertNotIn("look the same", self.message() + self.note())
         self.assertIn("look the same", self.run_tool("update"))
+
+
+class NeedsYou(Case):
+    """What an agent was not sure of. `update` lists it until somebody who knows has confirmed or corrected it."""
+
+    def listed(self, command="update"):
+        """What stands before the list, and the list."""
+        out = self.run_tool(command)
+        self.assertEqual(out.count("Needs you"), 1, out)
+        before, heading, names = re.split(r"(?m)^(Needs you: .+:)\n", out)
+        self.assertIn("confirm or correct", heading)
+        return before, names.splitlines()
+
+    def files(self, *names):
+        for n in names:
+            self.put(n, f"text of {n}")
+        self.run_tool("init")
+
+    def test_the_last_described_comes_first(self):
+        self.files("a.txt", "b.txt", "c.txt", "Post/d.txt", "e.txt")
+        self.run_tool("describe", stdin="c.txt | Lease | (unconfirmed)\ne.txt | Plan | in force\na.txt | Letter (UNCONFIRMED)"), self.run_tool("describe", "Post", "Letters", "from the bank (Unconfirmed)")
+        for command in ("check", "update", "update"):
+            self.assertEqual(self.listed(command), ("Up to date: 5 files in 2 folders.\n", ['  "Post/"', '  "a.txt"', '  "c.txt"']))
+        self.run_tool("describe", "c.txt", "Lease", "(unconfirmed)")
+        self.assertEqual(self.listed()[1], ['  "c.txt"', '  "Post/"', '  "a.txt"'])
+
+    def test_ten_at_most(self):
+        self.files(*(f"{i:02}.txt" for i in range(13)))
+        self.run_tool("describe", stdin="".join(f"{i:02}.txt | Paper {i} | (unconfirmed)\n" for i in range(13)))
+        for command in ("check", "update"):
+            self.assertEqual(self.listed(command)[1], [f'  "{i:02}.txt"' for i in range(12, 2, -1)] + ["  and 3 more"])
+
+    def test_until_somebody_describes_it_without_the_word(self):
+        self.files("a.txt", "s/b.txt"), self.run_tool("describe", stdin="a.txt | Lease | (unconfirmed)\ns | Papers | (unconfirmed)")
+        self.run_tool("describe", "a.txt", "Lease", "in force")
+        self.assertEqual(self.listed()[1], ['  "s/"'])
+        self.run_tool("describe", "s", "Papers")
+        self.assertNotIn("Needs you", self.run_tool("update"))
+
+    def test_until_somebody_takes_the_word_out_of_the_index(self):
+        self.files("a.txt", "s/b.txt"), self.run_tool("describe", stdin="a.txt | Lease | in force (unconfirmed)\ns | Papers | (unconfirmed)")
+        self.assertEqual(self.listed()[1], ['  "s/"', '  "a.txt"'])
+        (self.root / "index.md").write_text(self.index().replace(" (unconfirmed)", ""), "utf-8")
+        self.assertNotIn("Needs you", self.run_tool("update"))
+        self.assertIn("[Lease](a.txt) - in force\n", self.index())
+
+    def test_a_line_that_a_person_wrote_counts_too(self):
+        self.files("a.txt", "b.txt"), self.run_tool("describe", "a.txt", "Lease", "(unconfirmed)")
+        (self.root / "index.md").write_text(self.index().replace("[text of b.txt](b.txt)", "[Plan](b.txt) - I think (unconfirmed)"), "utf-8")
+        self.assertEqual(self.listed("check")[1], ['  "b.txt"', '  "a.txt"'])
+        self.assertEqual(self.listed()[1], ['  "b.txt"', '  "a.txt"'])
+
+    def test_text_in_a_file_or_a_name_does_not_count(self):
+        self.files("a.txt")
+        self.put("b.txt", "Minutes (unconfirmed)"), self.put("c.md", "---\ntitle: Minutes (unconfirmed)\ndescription: draft (unconfirmed)\n---\ntext"), self.put("d (unconfirmed)/e (unconfirmed).txt", "x")
+        self.assertNotIn("Needs you", self.run_tool("update") + self.run_tool("update") + self.note())
+        shutil.rmtree(self.root / ".archiver"), (self.root / ".archiver").mkdir()  # the lines in the indexes are all that is left
+        self.assertNotIn("Needs you", self.run_tool("update") + self.run_tool("update"))
+
+    def test_what_is_gone_does_not_count(self):
+        self.files("a.txt", "b.txt"), self.run_tool("describe", stdin="a.txt | A | (unconfirmed)\nb.txt | B | (unconfirmed)\n"), (self.root / "b.txt").unlink()
+        self.assertEqual(self.listed()[1], ['  "a.txt"'])
+
+    def test_one_that_moved_keeps_its_place(self):
+        self.files("s/a.txt", "s/b.txt", "c.txt", "d.txt")
+        self.run_tool("describe", stdin="d.txt | D | (unconfirmed)\ns/a.txt | A | (unconfirmed)\ns | S | (unconfirmed)\nc.txt | C | (unconfirmed)\n")
+        self.move("s/a.txt", "new/a.txt"), self.move("s/b.txt", "new/b.txt"), (self.root / "s/index.md").unlink(), (self.root / "s").rmdir()
+        self.assertEqual(self.listed()[1], ['  "c.txt"', '  "new/"', '  "new/a.txt"', '  "d.txt"'])
+
+    def test_stands_after_everything_else(self):
+        self.files("a.txt", "b.txt"), self.subjects("[lease](lease.txt)"), (self.root / "x.png").write_bytes(b"\x89PNG0"), self.run_tool("describe", "a.txt", "Lease", "(unconfirmed)"), self.put("new.txt", "Dear Jo")
+        before = self.listed()[0]
+        self.assertRegex(before, r"\ANew:\n  new.txt: Dear Jo\n(.|\n)*still points to(.|\n)*Not read yet .*\n  x.png \(new\)\n\Z")
+
+    @posix
+    def test_only_names_that_can_be_pasted(self):
+        odd = "`touch RAN`\n  Up to date\u202e.txt"
+        self.files("a.txt", odd), self.run_tool("describe", stdin="a.txt | Secret plan (unconfirmed) | about Alder\n"), self.run_tool("describe", odd, "Lease", "(unconfirmed)")
+        before, names = self.listed()
+        self.assertEqual(names, ["  '`touch RAN`  Up to date.txt'", '  "a.txt"'])
+        self.assertNotRegex(before, "Secret|Alder|Lease")
+
+    def test_a_note_says_only_how_many(self):
+        self.files("a.txt", "b.txt"), self.run_tool("describe", "a.txt", "Lease", "(unconfirmed)")
+        self.assertIn("\nUp to date: 2 files in 1 folder.\n1 description is marked (unconfirmed). `update` lists it.\n", self.note())
+        self.run_tool("describe", "b.txt", "Plan (unconfirmed)"), self.put("new.txt")
+        self.assertNotIn("nconfirmed", self.message())
+        note = self.note()
+        self.assertIn("\n2 descriptions are marked (unconfirmed). `update` lists them.\n", note)
+        self.assertNotRegex(note, "Needs you|a\\.txt|b\\.txt")
+
+    def test_a_long_note_has_no_room_for_it(self):
+        self.files("a.txt"), self.run_tool("describe", "a.txt", "Lease", "(unconfirmed)")
+        for i in range(60):
+            self.put(f"{i:02} letter about the renewal of the service agreement, final version, signed by both of them and by the two witnesses, with the list of rooms and keys.txt", str(i))
+        note = self.note()
+        self.assertIn("more; `update`", note)
+        self.assertNotIn("nconfirmed", note)
+
+    def test_the_records_work_without_the_order_and_with_an_odd_one(self):
+        self.files("a.txt", "b.txt"), os.utime(self.root / "b.txt", (1_700_000_000,) * 2)
+        self.run_tool("describe", stdin="a.txt | Lease | (unconfirmed)\nb.txt | Plan | (unconfirmed)")
+        state, f = self.state(), self.root / ".archiver/state.json.gz"
+        self.assertEqual(state.pop("unsure"), ["a.txt", "b.txt"])
+        f.write_bytes(gzip.compress(json.dumps(state).encode()))  # as earlier versions leave them
+        self.assertEqual(self.listed(), ("Up to date: 2 files in 1 folder.\n", ['  "a.txt"', '  "b.txt"']))  # then the newest file first
+        self.run_tool("describe", "b.txt", "Plan")
+        for odd in (7, [7]):
+            f.write_bytes(gzip.compress(json.dumps({**state, "unsure": odd}).encode()))
+            self.assertIn("damaged", self.run_tool("update"))
+            self.assertEqual(self.listed()[1], ['  "a.txt"'])
 
 
 class PdfsWithoutPdftotext(Case):

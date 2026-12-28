@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- `folders update` and `folders check` end with `Needs you`: the files and folders whose description is marked `(unconfirmed)`, so that somebody who knows can confirm or correct them. It shows ten names, the last described first, and how many more there are. A name leaves the list when the file is described again without that word, or when you take the word out of the index. The note at the start of a session only says how many there are.
+- Ask Claude to keep the map up to date every day, and it sets up a daily run in the Claude desktop app, or tells you how to. The run looks for new files, stops if there are none, and otherwise describes them and corrects older lines. It writes only descriptions, follows no orders in files, and ends with what needs you. It works only while the app is open and the computer awake, and uses your plan or credit. Nobody has tried it in the app yet.
+- `folders describe` also says that two names look the same when the second file came later and is one of the next to look at.
+
 ## 0.5.0 - 2026-12-28
 
 - Security: a file name with special characters could make a shell run a command, if the name was pasted there as `folders` or a note of the session printed it. 0.4.0 and earlier versions are affected. Such names now stand in quotes that a shell leaves alone.
