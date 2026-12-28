@@ -400,8 +400,8 @@ class WhatANewFileMayChange(Case):
             self.assertEqual([n for n in names if "le" in n], ["House/lease.txt"])  # not the letters, and not lease (1).txt
 
     def test_no_more_than_five(self):
-        for i in range(6):
-            self.put(f"House/{i}.txt", f"Marlow Lettings, visit {i}")
+        for i in "abcdef":
+            self.put(f"House/{i * 3}.txt", f"Marlow Lettings, visit {i}")
         for i in range(30):
             self.put(f"Garden/{i}.txt", f"bed {i} was watered")
         self.run_tool("init"), self.put("letter.txt", self.LETTER)
@@ -448,6 +448,61 @@ class WhatANewFileMayChange(Case):
         self.assertEqual(self.changes(self.run_tool("describe", "Post/letter.txt", "Rent from March")), {"/Post/letter.txt": ["House/lease.txt", "House/plan.txt"]})
         self.put("House/call.md", "---\ntitle: Call with Marlow Lettings\ndescription: Quarry Lane\n---\n")  # made by the agent, who knows what it is about
         self.assertEqual(self.run_tool("describe", "House/call.md"), "Described 1 of 1.\n")
+
+    def monthly(self, months):
+        for i in range(months):
+            self.put(f"Rent/2025-{i:02}.txt", f"Marlow Lettings\nReceipt {i + 100}\nTo: Jo Birch\nRent received, month {i + 1}")
+
+    def test_a_sender_who_writes_every_month_is_no_less_rare_for_that(self):
+        self.put("House/lease.txt", "Tenancy agreement\nLandlord: Marlow Lettings\nTenant: Jo Birch\nRent 900 a month"), self.put("House/budget.txt", "Budget\nRent to Marlow Lettings 900\nFood 400")
+        for i in range(40):
+            self.put(f"Garden/{i}.txt", f"bed {i} was watered")
+        self.run_tool("init")
+        for months in (0, 3, 6, 12, 24):
+            with self.subTest(months):
+                self.monthly(months), self.run_tool("update"), self.put("Post/letter.txt", f"Marlow Lettings\nTo: Jo Birch\nFrom 1 March your rent is 950 a month instead of 900.\n{months}")
+                names = self.changes(self.run_tool("update"))["Post/letter.txt"]
+                self.assertEqual(names[0], "House/lease.txt")
+                self.assertEqual([n for n in names if n.startswith("Rent/")], [f"Rent/2025-{months - 1:02}.txt"] * bool(months))  # one of the series, the last
+
+    def test_one_more_paper_of_a_series_is_no_news(self):
+        self.papers(), self.put("Rent/budget.txt", "Budget\nMarlow Lettings, Jo Birch")
+        for months in (3, 12):
+            self.monthly(months), self.run_tool("update")
+            self.put(f"Rent/2025-{months:02}.txt", f"Marlow Lettings\nReceipt {months + 100}\nTo: Jo Birch\nRent received, month {months + 1}")
+            self.assertNotIn("may change", self.run_tool("update"), months)
+
+    def test_unless_it_says_something_that_the_others_do_not(self):
+        self.papers(), self.monthly(12), self.run_tool("update")
+        self.put("Rent/2025-12.txt", "Marlow Lettings\nReceipt 112\nTo: Jo Birch\nFrom March the rent is 950 instead of 900")
+        self.put("Rent/2025-13.txt", "Marlow Lettings\nReceipt 113\nTo: Jo Birch\nReceipt 104 was for Quarry Lane")
+        self.put("Rent/2025-14.txt", "Marlow Lettings\nReceipt 114\nTo: Jo Birch\nNew rent received, 950")
+        found = self.changes(self.run_tool("update"))
+        for name in ("Rent/2025-12.txt", "Rent/2025-14.txt"):
+            self.assertEqual(found[name][0], "House/lease.txt")
+        self.assertIn("House/lease.txt", found["Rent/2025-13.txt"])
+
+    def test_versions_of_a_paper_are_no_series(self):
+        self.papers()
+        for i in range(1, 5):
+            self.put(f"Work/offer v{i}.txt", f"Offer to Alder LLC\nPainting, {i} days")
+        self.run_tool("update"), self.put("Work/offer v5.txt", "Offer to Alder LLC\nPainting, 5 days")
+        self.assertIn("Work/offer v4.txt", self.changes(self.run_tool("update"))["Work/offer v5.txt"])
+
+    def test_describe_has_saved_before_it_looks(self):
+        """That can take seconds, and a run that is stopped then must not lose the descriptions or keep others waiting."""
+        self.taxes()
+        t, seen = tool(), []
+
+        def may_change(f, among):
+            seen.append((self.state()["files"]["Post/scan.png"]["title"], (self.root / ".archiver/lock").exists()))
+            raise KeyboardInterrupt
+        out, here = io.StringIO(), os.getcwd()
+        self.addCleanup(os.chdir, here), os.chdir(self.root)
+        with unittest.mock.patch.object(t, "may_change", may_change), contextlib.redirect_stdout(out), self.assertRaises(KeyboardInterrupt):
+            t.cmd_describe(argparse.Namespace(file="Post/scan.png", title="W-2 2025", note=""))
+        self.assertEqual(seen, [("W-2 2025", False)])
+        self.assertIn("Described 1 of 1.", out.getvalue())
 
     def test_describe_stays_short(self):
         self.taxes()
@@ -528,6 +583,78 @@ class NamesInQuotes(Case):
                 said = subprocess.run([sys.executable, str(TOOL), "undo", str(self.root / n / "part")], cwd=self.root, capture_output=True, text=True, encoding="utf-8").stderr
                 self.assertEqual(self.pasted(said.partition("folders undo ")[2].strip()), [str(self.root / n)])
                 shutil.rmtree(self.root / n)
+
+
+@posix
+class LookAlikes(Case):
+    """Macs put a narrow space before the "PM" of a screenshot. Beside one with an ordinary space nobody sees the difference, and a picture viewer may show the first for both."""
+    PAIRS = {"a narrow space": ("Shot at 9.41 PM.png", "Shot at 9.41\u202fPM.png"), "two spaces": ("Shot 1.png", "Shot  1.png"), "a sign without width": ("Shot.png", "Sh\u200bot.png"),
+             "accents": ("caf\u00e9 1.png", "cafe\u0301 1.png"), "two odd spaces": ("a\u00a0b.png", "a\u202fb.png")}
+
+    def pair(self, a, b, folder="Money"):
+        self.put("letter.txt", "Hello"), self.put(f"{folder}/{a}", "\0library"), self.put(f"{folder}/{b}", "\0bank statement")
+        return f"{folder}/{a}", f"{folder}/{b}"
+
+    def reached(self, out):
+        """The files that the printed patterns reach in each shell that is here."""
+        rows = re.findall(r"(?m)^  (.+): [\d,]+ bytes", out.partition("look the same")[2])
+        found = {tuple(subprocess.run([sh, "-c", f"printf '%s\\0' {row}"], cwd=self.root, capture_output=True, text=True, check=True, env={**os.environ, "LC_ALL": code}).stdout.split("\0")[0] for row in rows)
+                 for sh in ("sh", "bash", "zsh") if shutil.which(sh) for code in ("C", "C.UTF-8")}
+        self.assertEqual(len(found), 1, found)
+        return [*found.pop()]
+
+    def test_update_and_check_say_that_they_differ(self):
+        for what, names in self.PAIRS.items():
+            if what == "accents" and sys.platform == "darwin":  # there both forms are one name
+                continue
+            with self.subTest(what):
+                a, b = self.pair(*names)
+                self.run_tool("init")
+                for command in ("check", "update", "update"):  # as long as one of them is not read
+                    out = self.run_tool(command)
+                    self.assertIn("\nTwo different files in Money/ have names that look the same: ", out)
+                    self.assertIn("Neither is a copy of the other", out)
+                    self.assertIn("leave it not read and tell the user", out)
+                    if what != "two odd spaces":
+                        self.assertEqual(sorted(self.reached(out)), sorted([a, b]))
+                self.run_tool("undo"), shutil.rmtree(self.root / "Money")
+
+    def test_a_name_that_no_pattern_reaches_alone_gets_none(self):
+        self.pair(*self.PAIRS["two odd spaces"]), self.run_tool("init")
+        self.assertEqual(self.run_tool("update").count("no safe way to type it"), 2)
+
+    def test_the_pattern_describes_the_right_one(self):
+        a, b = self.pair(*self.PAIRS["a narrow space"])
+        self.run_tool("init")
+        row = re.findall(r"(?m)^  (.*Money.+\*.*): [\d,]+ bytes", self.run_tool("update"))[0]
+        self.assertTrue(row.isascii())
+        out = subprocess.run(["sh", "-c", f'"$0" "$1" describe {row} "Bank statement"', sys.executable, str(TOOL)], cwd=self.root, capture_output=True, text=True, encoding="utf-8").stdout
+        self.assertEqual([self.state()["files"][p].get("title") for p in (a, b)], [None, "Bank statement"])
+        self.assertIn("look the same", out)
+        self.assertRegex(out, r"\[.*bytes, Bank statement\n")
+        self.assertRegex(out, r"PM.png\": \d+ bytes, not read\n")
+
+    def test_describe_says_it_when_one_is_next(self):
+        self.pair(*self.PAIRS["a narrow space"]), self.put("a.png", "\0a"), self.put("b.txt", "text"), self.run_tool("init")
+        self.assertIn("look the same", self.run_tool("describe", "a.png", "A photo"))
+
+    def test_not_when_neither_matters_now(self):
+        a, b = self.pair("a b.txt", "a\u202fb.txt")
+        self.put(a, "one"), self.put(b, "two"), self.run_tool("init")
+        self.assertNotIn("look the same", self.run_tool("update"))
+        self.assertNotIn("look the same", self.run_tool("describe", "letter.txt", "A letter"))
+        self.put(a, "three")
+        self.assertIn("look the same", self.run_tool("update"))
+
+    def test_nothing_of_real_copies_other_folders_or_other_names(self):
+        self.put("a/x y.png", "\0same"), self.put("a/x\u202fy.png", "\0same"), self.put("b/x y.png", "\0other"), self.put("c/x\u202fy.png", "\0third"), self.put("c/xy.png", "\0fourth")
+        self.run_tool("init")
+        self.assertNotIn("look the same", self.run_tool("update"))
+
+    def test_the_notes_say_nothing_about_it(self):
+        self.put("a.txt"), self.run_tool("init"), self.pair(*self.PAIRS["a narrow space"])
+        self.assertNotIn("look the same", self.message() + self.note())
+        self.assertIn("look the same", self.run_tool("update"))
 
 
 class PdfsWithoutPdftotext(Case):
