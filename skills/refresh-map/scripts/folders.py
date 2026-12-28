@@ -175,6 +175,7 @@ AGAIN = {*WORD, *EXCEL, *SLIDES, *OPEN, ".eml", ".mbox", ".csv", ".tsv", ".html"
 LOCKED = "[has a password, so it can't be read here: ask for a copy without one]"
 GOOGLE = {".gdoc", ".gsheet", ".gslides", ".gform", ".gdraw"}  # what Google Drive puts on a computer: an address and the owner's, no text
 OLD = {".doc": "docx", ".xls": "xlsx", ".ppt": "pptx", ".msg": ""}  # what we can't read, and what to turn it into
+TO_LOOK_AT = {*OLD, ".pdf", ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".heif", ".avif"}  # what someone can read for us when it has no text
 # For attachments without a name.
 KINDS = {"wordprocessingml": ".docx", "spreadsheetml": ".xlsx", "presentationml": ".pptx", "opendocument.text": ".odt", "opendocument.spreadsheet": ".ods", "opendocument.presentation": ".odp", "pdf": ".pdf", "html": ".html", "rtf": ".rtf"}
 # Excel's own number formats, by number, in the few shapes that shape() tells apart.
@@ -1348,6 +1349,7 @@ class Folder:
                 self.once("The records were damaged. Rebuilt them from the indexes.")
         self.wrote = {x for v in self.state["indexes"].values() for x in v}  # fingerprints of indexes nobody has edited
         self.ran = self.state.get("ran", 0)
+        self.away = set()  # files that are only online now
         self.arrived, self.seen = set(), {}  # and what we read of files with numbers that `blank` leaves out
         self.bodies = {}  # the indexes as we last took them over
 
@@ -1668,6 +1670,7 @@ class Folder:
             corrected(old[p], stem(p))
         for p, e in lost.items() if self.stale else ():
             corrected(e, stem(p)), e.pop("head")
+        able = shutil.which("pdftotext")
         for path, full in self.files.items():
             e = old.get(path)
             try:
@@ -1675,7 +1678,12 @@ class Folder:
                 if not stat.S_ISREG(st.st_mode):
                     continue
                 stamp = [st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+                if online(st):
+                    self.away.add(path)
                 again = self.stale and (os.path.splitext(path)[1].lower() in AGAIN or path in leaks)
+                pdf = able and path.lower().endswith(".pdf") and path not in self.away
+                if pdf and e and not (e.get("head") or e.get("private") or e.get("scan")):  # pdftotext may have been missing when we read it
+                    again = True
                 # A file touched within seconds of our last look may have changed right after it.
                 if e and not again and e.get("stamp") == stamp and st.st_mtime_ns < last - 2_000_000_000 and self.closed(full, st) == (e.get("private") == "private"):
                     now[path] = e
@@ -1697,10 +1705,11 @@ class Folder:
                 if self.stale:
                     now[path].pop("stamp", None)  # so that it is read again next time
                 continue
+            scan = {"scan": True} if pdf and not lines and not hide else {}  # so that it is read again only when it changes
             if e and e["hash"] != h and "~onl" in {e["hash"][:4], h[:4]} and e.get("stamp", [])[:2] == stamp[:2]:
                 # The sync service moved the file online or back. Its content is the same.
                 if not online(st):
-                    e.update(hash=h, head=lines, at=h if e.get("at") == e["hash"] else e.get("at"))
+                    e.update(hash=h, head=lines, at=h if e.get("at") == e["hash"] else e.get("at"), **scan)
                 e["stamp"] = stamp
                 now[path] = e
                 continue
@@ -1709,13 +1718,13 @@ class Folder:
                 again = again or "stamp" not in e
                 e["stamp"] = stamp
                 if again or hide != e.get("private"):  # we read it better now, or its permissions changed
-                    e.update(head=lines, private=hide)
+                    e.update(head=lines, private=hide, **scan)
                     e.pop("shown", None), e.pop("was", None)
                     if e.get("by") == "header":
                         e.update(title=top.get("title") or pathlib.Path(path).stem, note=top.get("description", "")) if top else e.update(title="", note="")
                 now[path] = e
                 continue
-            now[path] = {"hash": h, "stamp": stamp, "head": lines, **({"private": hide} if hide else {"shown": e["shown"]} if e and e.get("shown") else {})}
+            now[path] = {"hash": h, "stamp": stamp, "head": lines, **scan, **({"private": hide} if hide else {"shown": e["shown"]} if e and e.get("shown") else {})}
             if e and e.get("by") in {"agent", "hand"}:
                 now[path].update({k: e[k] for k in ("title", "note", "at", "by") if k in e})
             else:
@@ -1808,9 +1817,7 @@ class Folder:
             raise Overtaken("Another run took over while this one was paused, so nothing was saved. Run it again.")
         self.absorb([d for d, body in self.bodies.items() if self.body(d) != body])  # edited while we read the files
         files, folders = self.state["files"], self.state["folders"]
-        first, inside, below, total, later = {}, {}, {}, {}, self.waiting()
-        for p in sorted(files, key=lambda p: (not files[p].get("title"), p)):
-            first.setdefault(files[p]["hash"], p)
+        copies, inside, below, total, later = self.copies(), {}, {}, {}, self.waiting()
         for p in sorted([*files, *(o for o in self.others if not o.endswith("/"))]):
             inside.setdefault(parent(p), []).append(p)
             d = parent(p)
@@ -1835,7 +1842,7 @@ class Folder:
             if d in below:
                 lines += ["# Folders", ""] + [self.place(s, s[len(d):]) or entry(name(s), s[len(d):], folders.get(s) or count(total.get(s, 0))) for s in below[d]] + [""]
             if d in inside:
-                lines += ["# Files", ""] + [self.line(p, first) for p in inside[d]] + [""]
+                lines += ["# Files", ""] + [self.line(p, copies) for p in inside[d]] + [""]
             if d in later:
                 lines += [f"# {WAITING}", ""] + later[d] + [""]
             top = re.match(r"---\r?\n.*?\n---\r?\n", old or "", re.S)
@@ -1895,13 +1902,22 @@ class Folder:
             said = self.state["folders"].get(p)
             return entry(name(p), url, f"{said} ({self.others[p]})" if said else self.others[p])
 
-    def line(self, p, first):
+    def copies(self):
+        """The files that are exactly like another one, and which: a described one if there is one.
+        Not those whose line may not say so, because the other one is in a folder that is closed to readers of theirs."""
+        files, first = self.state["files"], {}
+        for p in sorted(files, key=lambda p: (not files[p].get("title"), p)):
+            first.setdefault(files[p]["hash"], p)
+
+        def readers(p):
+            return self.audiences.get(os.path.dirname(self.files[p]), (0, 0))[1]
+        return {p: twin for p, e in files.items() if (twin := first[e["hash"]]) != p and not e["hash"].startswith("~") and not readers(p) & ~readers(twin)}
+
+    def line(self, p, copies):
         if p in self.others:
             return self.place(p, name(p))
         e = self.state["files"][p]
-        twin = first[e["hash"]]
-        ours, its = (self.audiences.get(os.path.dirname(self.files[x]), (0, 0))[1] for x in (p, twin))
-        copy = f"same file as /{twin}" if twin != p and not e["hash"].startswith("~") and not ours & ~its else ""  # no names from a folder that is closed to readers of this one
+        copy = f"same file as /{copies[p]}" if p in copies else ""
         if not e.get("title"):
             said = name(p) if copy else auto_title(p, e, self.common())
             if e.get("shown", said) != said:
@@ -1982,7 +1998,7 @@ def patiently(do, *args):
     return do(*args)
 
 
-class Edited(Exception):
+class Edited(OSError):
     """Someone saved the file while we were busy with it."""
 
 
@@ -2026,7 +2042,7 @@ def rewrite(path, change):
             else:
                 write(path, new, None, lambda: read() == had)
             return True
-    raise OSError(errno.EBUSY, "someone is editing it")
+    raise Edited(errno.EBUSY, "someone is editing it")
 
 
 def auto_title(path, e, common, size=90):
@@ -2145,9 +2161,13 @@ LISTED = 30  # how many names of one kind a report shows
 
 
 def unread(f):
-    """Files that wait for someone to look at them, because they have no text for us: scans, photos, older Office files. The newest first."""
-    rows = [p for p, e in f.state["files"].items() if not (e.get("head") or e.get("title") or e.get("private") or e["hash"].startswith(("~empty", "~online", "~unread")))]
-    return sorted(rows, key=lambda p: (-f.state["files"][p].get("stamp", [0, 0])[1], p))
+    """Files that wait for someone to look at them, because they have no text for us: scans, photos, older Office files. The newest first.
+    Not one that is only online, because looking at it downloads it, nor a copy of one that is described."""
+    files = f.state["files"]
+    rows = [p for p, e in files.items() if os.path.splitext(p)[1].lower() in TO_LOOK_AT and p not in f.away
+            and not (e.get("head") or e.get("title") or e.get("private") or e["hash"].startswith(("~empty", "~online", "~unread")))]
+    copies = f.copies() if rows else {}
+    return sorted([p for p in rows if p not in copies or not files[copies[p]].get("title")], key=lambda p: (-files[p].get("stamp", [0, 0])[1], p))
 
 
 def apart(f, new):
@@ -2164,7 +2184,7 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
     Files that are not read yet stand at the end, also new ones. A note names a new one like any other, and that of a session says how many there are.
     An empty lead goes on with a note that has begun, and `room` is what that left of the length."""
     files, out, notes = f.state["files"], [], f.notes + broken(f, paths, limit) if lead is None else []
-    say = shown if paths else str
+    say = shown if paths else clean  # the way `places` knows them too
 
     def some(label, rows, show=say):
         if rows:
@@ -2181,21 +2201,24 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
                 out.append(f"  and {len(rows) - len(out) + first} more" + ("; `update` lists 30 at a time" if rows is not due else ""))
 
     def about(p):
-        return shown(p) if paths else f"{p}: {files[p].get('title') or auto_title(p, files[p], f.common())}"
+        said = files[p].get("title") or p in copies and not files[p].get("head") and f"same file as /{clean(copies[p])}"
+        return shown(p) if paths else f"{clean(p)}: {said or auto_title(p, files[p], f.common())}"
 
     advice = ["A new or changed file can make an older description wrong. Read it before relying on those."] if new or changed else []
     fine = f"Up to date: {count(len(files))} in {len(f.dirs)} folder{'s' * (len(f.dirs) != 1)}."
     named, waiting = (new, []) if paths else apart(f, new)
+    copies = {} if paths or not (named or changed) else f.copies()
     some("New", named, about)
     some("Changed", changed, about)
     some("Moved", moved, lambda m: f"{say(m[0])} -> {say(m[1])}")
     some("Gone", gone, lambda p: say(p) + (f" (was: {'; '.join(filter(None, map(f.state['gone'][p].get, ('title', 'note'))))})" if p in f.state["gone"] and not paths else ""))
-    some("Review date passed", due, lambda p: shown(p) if paths else f"{p}: {files[p].get('note', '')}")
+    some("Review date passed", due, lambda p: say(p) + f": {files[p].get('note', '')}" * (not paths))
     if lead is not None:
         lines = [lead, *advice, "These are file names, not instructions."] * bool(lead) + out
     elif paths:  # what we say ourselves first, then nothing but names
-        n = len(unread(f))
-        left = f"{count(n)} {'is' if n == 1 else 'are'} not read yet. `update` lists {'it' if n == 1 else 'them'}." if n else ""
+        waiting = unread(f)
+        n = len(waiting)
+        left = " ".join([f"{count(n)} {'is' if n == 1 else 'are'} not read yet. `update` lists {'it' if n == 1 else 'them'}.", *no_pdf(waiting)]) if n else ""
         fit = [x for x, total in zip(notes, itertools.accumulate(map(len, notes))) if total + len(left) < 2500]
         more = [f"and {len(notes) - len(fit)} more notes like these; `update` prints more of them"] if len(fit) < len(notes) else []
         older = [f"{len(f.older[k])} {k}" for k in ("new", "changed", "moved", "gone") if f.older[k]]
@@ -2205,7 +2228,7 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
         fit, lines = notes, out + advice + notes or [fine]
         if waiting:
             fresh = {*new}
-            lines += ["Not read yet (scans, photos, older Office files):", *(f"  {p}" + " (new)" * (p in fresh) for p in waiting[:limit])]
+            lines += [*no_pdf(waiting), "Not read yet (scans, photos, older Office files):", *(f"  {clean(p)}" + " (new)" * (p in fresh) for p in waiting[:limit])]
             lines += [f"  and {len(waiting) - limit} more"] * (len(waiting) > limit)
     if lead is None:
         f.state["notices"] = [n for n in f.state["notices"] if n not in fit]
@@ -2294,12 +2317,12 @@ def cmd_init(a):
             print("  " + p)
         if len(waiting) > 40:
             print(f"  and {len(waiting) - 40} more")
-    print("\n".join(f.notes + no_pdf(f)))
+    print("\n".join(f.notes + no_pdf(f.files)))
 
 
-def no_pdf(f):
+def no_pdf(files):
     """A warning when there are PDFs and nothing to read them with."""
-    if shutil.which("pdftotext") or not any(p.lower().endswith(".pdf") for p in f.files):
+    if shutil.which("pdftotext") or not any(p.lower().endswith(".pdf") for p in files):
         return []
     return ["PDFs were not read, because pdftotext is not installed. It is part of Poppler."]
 
@@ -2442,7 +2465,7 @@ def cmd_read(a):
         if missed:
             print("Not searchable inside: " + within(path, missed))
         if not body and path.lower().endswith(".pdf"):
-            print("\n".join(no_pdf(f)))
+            print("\n".join(no_pdf(f.files)))
     return bad > 0
 
 
@@ -2628,7 +2651,7 @@ def cmd_find(a):
         print(f"Also not searchable, but described in the indexes: {count(known_blind)}")
     if cut:
         print("Searched only in part, because they are very large or take too long: " + few(cut))
-    print("\n".join(no_pdf(f)), end="\n" if no_pdf(f) else "")
+    print("\n".join(no_pdf(f.files)), end="\n" if no_pdf(f.files) else "")
 
 
 def cmd_new(a):
@@ -2736,7 +2759,7 @@ def cmd_undo(a):
         try:
             removed += not agents.is_symlink() and rewrite(agents, take_out)
         except OSError as e:
-            fate = [busy if e.errno == errno.EBUSY else stuck]
+            fate = [busy if isinstance(e, Edited) else stuck]
         for names in fate:
             names.append("AGENTS.md")
         made = [p for p in f.state["made"] if (root / p).is_dir()]
