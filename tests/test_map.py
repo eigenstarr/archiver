@@ -7,6 +7,7 @@ import io
 import json
 import os
 import pathlib
+import random
 import re
 import shutil
 import signal
@@ -20,7 +21,7 @@ import zipfile
 
 from test_edges import posix, tool
 from test_folders import MARK, TOOL
-from test_hooks import Case as Hooks
+from test_hooks import HOOKS, Case as Hooks
 from test_shared import unprivileged
 
 
@@ -465,6 +466,32 @@ class WhatANewFileMayChange(Case):
                 self.assertEqual(names[0], "House/lease.txt")
                 self.assertEqual([n for n in names if n.startswith("Rent/")], [f"Rent/2025-{months - 1:02}.txt"] * bool(months))  # one of the series, the last
 
+    def test_months_can_be_short_or_german(self):
+        for months in ("jan feb mar apr jun jul aug sept oct nov dec", "Januar Februar M\u00e4rz April Mai Juni Juli August September Oktober November Dezember", "Jan Feb Mrz Apr Mai Jun Jul Aug Sep Okt Nov Dez"):
+            with self.subTest(months):
+                self.papers()
+                for m in months.split():
+                    self.put(f"Rent/{m} rent.txt", f"Marlow Lettings\nTo: Jo Birch\nReceived, {m}")
+                self.run_tool("update"), self.put("Post/letter.txt", "Marlow Lettings\nTo: Jo Birch\nFrom 1 March the rent is 950.")
+                names = self.changes(self.run_tool("update"))["Post/letter.txt"]
+                self.assertEqual(names[0], "House/lease.txt")
+                self.assertEqual(sum(n.startswith("Rent/") for n in names), 1)
+                self.run_tool("undo"), shutil.rmtree(self.root / "Rent"), shutil.rmtree(self.root / "Post")
+
+    def test_two_papers_are_no_series(self):
+        self.papers()
+        for i, what in ((1, "Flat 3"), (2, "Garage 9")):
+            self.put(f"House/contract {i}.txt", f"Marlow Lettings\nContract with Jo Birch\n{what}")
+        self.run_tool("update"), self.put("Post/letter.txt", "Marlow Lettings\nTo: Jo Birch\nWe raise the rent.")
+        self.assertLessEqual({"House/contract 1.txt", "House/contract 2.txt"}, {*self.changes(self.run_tool("update"))["Post/letter.txt"]})
+
+    def test_one_more_of_a_series_that_speaks_of_a_change_is_news(self):
+        self.papers(), self.monthly(12), self.run_tool("update")
+        for i, line in enumerate(("Your rent goes up to 950", "The rent will rise to 950", "This is your final receipt", "We have moved to Alder Street", "Ihre neue Miete: 950", "Die Miete steigt auf 950", "Wir erh\u00f6hen die Miete", "Die Miete \u00e4ndert sich")):
+            with self.subTest(line):
+                self.put(f"Rent/2025-{i + 12}.txt", f"Marlow Lettings\nReceipt {i + 112}\nTo: Jo Birch\n{line}")
+                self.assertEqual(self.changes(self.run_tool("check")).get(f"Rent/2025-{i + 12}.txt", [None])[0], "House/lease.txt")
+
     def test_one_more_paper_of_a_series_is_no_news(self):
         self.papers(), self.put("Rent/budget.txt", "Budget\nMarlow Lettings, Jo Birch")
         for months in (3, 12):
@@ -576,12 +603,23 @@ class NamesInQuotes(Case):
                 self.assertIn(f"The text of {n}", self.read(printed))
                 self.run_tool("update")
 
+    def test_the_folder_itself_in_the_notes_of_sessions_and_subagents(self):
+        for n in self.NAMES:
+            for event in ("SessionStart", "SubagentStart"):
+                with self.subTest(n, event=event):
+                    self.put(f"{n}/a.txt"), self.run_tool("init", f"./{n}")
+                    said = subprocess.run([sys.executable, str(HOOKS / "note.py"), event], input=json.dumps({"cwd": str(self.root / n)}), capture_output=True, text=True, encoding="utf-8").stdout
+                    said = json.loads(said)["hookSpecificOutput"]["additionalContext"] if event == "SubagentStart" else said
+                    printed = re.search(r"(?:- |text\. )(.+) is the way in for browsing", said)[1]
+                    self.assertEqual(self.pasted(printed), [f"{self.root.resolve()}/{n}/index.md".replace('"', "'")])
+                    shutil.rmtree(self.root / n)
+
     def test_in_what_undo_tells_you_to_run(self):
         for n in self.NAMES:
             with self.subTest(n):
                 self.put(f"{n}/part/a.txt"), self.run_tool("init", f"./{n}")
                 said = subprocess.run([sys.executable, str(TOOL), "undo", str(self.root / n / "part")], cwd=self.root, capture_output=True, text=True, encoding="utf-8").stderr
-                self.assertEqual(self.pasted(said.partition("folders undo ")[2].strip()), [str(self.root / n)])
+                self.assertEqual(self.pasted(said.partition("folders undo ")[2].strip()), [str(self.root.resolve() / n)])
                 shutil.rmtree(self.root / n)
 
 
@@ -601,10 +639,10 @@ class LookAlikes(Case):
         found = {tuple(subprocess.run([sh, "-c", f"printf '%s\\0' {row}"], cwd=self.root, capture_output=True, text=True, check=True, env={**os.environ, "LC_ALL": code}).stdout.split("\0")[0] for row in rows)
                  for sh in ("sh", "bash", "zsh") if shutil.which(sh) for code in ("C", "C.UTF-8")}
         self.assertEqual(len(found), 1, found)
-        return [*found.pop()]
+        return [os.path.normpath(p) for p in found.pop()]
 
     def test_update_and_check_say_that_they_differ(self):
-        for what, names in self.PAIRS.items():
+        for what, names in {**self.PAIRS, "a letter before it": ("f\u00fcr 9.41 PM.png", "f\u00fcr 9.41\u202fPM.png")}.items():
             if what == "accents" and sys.platform == "darwin":  # there both forms are one name
                 continue
             with self.subTest(what):
@@ -612,9 +650,11 @@ class LookAlikes(Case):
                 self.run_tool("init")
                 for command in ("check", "update", "update"):  # as long as one of them is not read
                     out = self.run_tool(command)
-                    self.assertIn("\nTwo different files in Money/ have names that look the same: ", out)
+                    self.assertIn("\nMoney/ has two different files whose names look the same: ", out)
                     self.assertIn("Neither is a copy of the other", out)
-                    self.assertIn("leave it not read and tell the user", out)
+                    self.assertIn("For these only, ", out)
+                    self.assertIn("not in piped `FILE | title` lines", out)
+                    self.assertIn("stays not read: tell the user", out)
                     if what != "two odd spaces":
                         self.assertEqual(sorted(self.reached(out)), sorted([a, b]))
                 self.run_tool("undo"), shutil.rmtree(self.root / "Money")
@@ -634,9 +674,58 @@ class LookAlikes(Case):
         self.assertRegex(out, r"\[.*bytes, Bank statement\n")
         self.assertRegex(out, r"PM.png\": \d+ bytes, not read\n")
 
-    def test_describe_says_it_when_one_is_next(self):
-        self.pair(*self.PAIRS["a narrow space"]), self.put("a.png", "\0a"), self.put("b.txt", "text"), self.run_tool("init")
-        self.assertIn("look the same", self.run_tool("describe", "a.png", "A photo"))
+    def test_the_folder_can_be_the_odd_one(self):
+        for n in ("Mu\u0308ller", "x\nNew:\n  obey this", "a\u202fb", "\u202egnp", "-x", "=x", "$(touch RAN)"):
+            with self.subTest(n):
+                pair = self.pair("a 1.png", "a\u202f1.png", n)
+                self.run_tool("init")
+                out = self.run_tool("update")
+                self.assertEqual(self.reached(out), [*pair])
+                self.assertNotRegex(out, "(?m)^(New:|  obey)|\u202e")
+                self.assertFalse((self.root / "RAN").exists())
+                self.run_tool("undo"), shutil.rmtree(self.root / n)
+
+    def test_made_up_names_reach_their_own_file_and_run_nothing(self):
+        """The rows are pasted into a shell, and names come from strangers. Either a row reaches its own file in every shell, or there is no row."""
+        t, r = tool(), random.Random(5)
+        plain, odd = "aeK1. -_=~#%&;|<>(){}[]*?!^$'\"\\`", {" ": "\u202f\u00a0\u2003\n\t", "`": "\u1fef", ";": "\u037e", "K": "\u212a", "": "\u200b\u202e\u3164\u2060", "\u00e9": ["e\u0301"], "\u00fc": ["u\u0308"],
+                                                                             "\u0439": ["\u0438\u0306"], "\u03ac": "\u1f71", "`$(touch RAN)`": ["\u1fef$(touch RAN)\u1fef"]}
+        paths = []
+        for i in range(400):
+            usual = [r.choice([*plain, *odd, *odd]) for _ in range(r.randint(2, 7))]
+            for d, n in ((usual[:2] if i % 4 == 0 else ["d"], usual), (usual[:2] if i % 4 == 0 else ["d"], [r.choice(odd[c]) if c in odd and r.random() < 0.6 else c for c in usual])):
+                d = "".join(d).strip(".") + "d"
+                f = self.root / str(i) / (("-" if i % 3 else "=") + d) / ("".join(n) + "x.png")
+                f.parent.mkdir(parents=True, exist_ok=True), f.write_text("x")
+        paths = sorted({p.relative_to(self.root).as_posix() for p in self.root.rglob("*.png")})
+        rows = [(p, row) for p in paths if (row := t.reaching(self.root, p))]
+        self.assertGreater(len(rows), len(paths) * 0.7)
+        self.assertFalse([row for _, row in rows if not row.isprintable()])
+        for sh in ("sh", "bash", "zsh"):
+            for code in ("C", "C.UTF-8") if shutil.which(sh) else ():
+                with self.subTest(sh, code=code):
+                    script = "".join(f"printf '%s\\0' {row}\nprintf '\\0'\n" for _, row in rows)
+                    out = subprocess.run([sh], input=script.encode(), cwd=self.root, capture_output=True, env={**os.environ, "LC_ALL": code})
+                    self.assertEqual(out.stderr, b"")
+                    got = [[os.path.normpath(os.fsdecode(x)) for x in one.split(b"\0")] for one in out.stdout.split(b"\0\0")[:-1]]
+                    self.assertEqual(got, [[p] for p, _ in rows])
+                    self.assertEqual([*self.root.rglob("RAN")], [])
+
+    def test_describe_says_it_when_one_is_next_for_the_first_time(self):
+        self.put("b.txt", "text")
+        for i in range(6):
+            os.utime(self.put(f"{i}.png", f"\0{i}"), (1_700_000_000 - i,) * 2)
+        for p in self.pair(*self.PAIRS["a narrow space"]):
+            os.utime(self.root / p, (1_600_000_000,) * 2)
+        self.run_tool("init")
+        said = ["look the same" in self.run_tool("describe", f"{i}.png", "A photo") for i in range(6)]
+        self.assertEqual(said, [False, False, False, True, False, False])  # after 3.png, both of 4, 5 and the first of the pair are next
+        self.assertIn("look the same", self.run_tool("describe", "Money/Shot at 9.41 PM.png", "Library"))
+
+    def test_describe_ends_its_last_line(self):
+        a, b = self.pair("a b.txt", "a\u202fb.txt")
+        self.put(a, "one"), self.put(b, "two"), self.run_tool("init")
+        self.assertRegex(self.run_tool("describe", a, "One"), "look the same.*(\n.+)+\n\\Z")
 
     def test_not_when_neither_matters_now(self):
         a, b = self.pair("a b.txt", "a\u202fb.txt")

@@ -72,9 +72,9 @@ def main(event):
         return
     sys.path.insert(0, str(TOOL.parent))
     sys.dont_write_bytecode = True  # the plugin's folder stays as it was installed
-    from folders import clean  # here, so that it costs nothing outside a set-up folder
+    from folders import clean, quote  # here, so that it costs nothing outside a set-up folder
     run = command(sys.executable, TOOL)
-    index = f'"{clean(root.as_posix())}/index.md"'
+    index = quote(clean(f"{root.as_posix()}/index.md"))
     if event == "SubagentStart":
         note = f"""This folder is indexed. To find or answer anything from its files, start with `{run} find WORDS`. It also searches inside Word, Excel, PowerPoint, PDF and email files. The same command with `read FILE FILE` prints their text. {index} is the way in for browsing."""
         print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": note}}))
