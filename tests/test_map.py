@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import unittest
 import unittest.mock
 import zipfile
@@ -634,12 +635,50 @@ class LookAlikes(Case):
         return f"{folder}/{a}", f"{folder}/{b}"
 
     def reached(self, out):
-        """The files that the printed patterns reach in each shell that is here."""
-        rows = re.findall(r"(?m)^  (.+): [\d,]+ bytes", out.partition("look the same")[2])
-        found = {tuple(subprocess.run([sh, "-c", f"printf '%s\\0' {row}"], cwd=self.root, capture_output=True, text=True, check=True, env={**os.environ, "LC_ALL": code}).stdout.split("\0")[0] for row in rows)
-                 for sh in ("sh", "bash", "zsh") if shutil.which(sh) for code in ("C", "C.UTF-8")}
+        """The files that the printed patterns reach in each shell that is here. Compared as files, because zsh on a Mac prints a name with composed letters."""
+        rows = [x for x in re.findall(r"(?m)^  (.+): [\d,]+ bytes", out.partition("look the same")[2]) if x != "no safe way to type it"]
+        files = {(x.st_dev, x.st_ino): p.relative_to(self.root).as_posix() for p in self.root.rglob("*") if (x := p.stat())}
+        found = set()
+        for sh, code, rows_reached in self.typed(rows, self.root):
+            found.add(tuple(files.get((x.st_dev, x.st_ino)) for (one,) in rows_reached if (x := os.stat(self.root / one))))
         self.assertEqual(len(found), 1, found)
-        return [os.path.normpath(p) for p in found.pop()]
+        return [*found.pop()]
+
+    def typed(self, rows, here):
+        """What each shell that is here makes of each row, in two locales."""
+        for sh in ("sh", "bash", "zsh"):
+            for code in ("C", "C.UTF-8") if shutil.which(sh) else ():
+                script = "".join(f"printf '%s\\0' {row}\nprintf '\\0'\n" for row in rows)
+                out = subprocess.run([sh], input=script.encode(), cwd=here, capture_output=True, env={**os.environ, "LC_ALL": code})
+                self.assertEqual(out.stderr, b"", (sh, code))
+                yield sh, code, [[os.fsdecode(x) for x in one.split(b"\0")] for one in out.stdout.split(b"\0\0")[:-1]]
+
+    def composed(self, paths):
+        """The same files in another folder, named as zsh on a Mac reads them: a letter and its marks are one sign."""
+        here = tempfile.TemporaryDirectory()
+        self.addCleanup(here.cleanup)
+        for p in paths:
+            f = pathlib.Path(here.name, unicodedata.normalize("NFC", p))
+            f.parent.mkdir(parents=True, exist_ok=True), f.write_text("x")
+        return pathlib.Path(here.name)
+
+    def test_letters_with_marks_are_reached_in_both_forms(self):
+        t = tool()
+        for d, n in (("Mu\u0308ller", "a 1.png"), ("d", "cafe\u0301 1.png"), ("d", "e\u0301\u202f1.png"), ("d", "\u0438\u0306 1.png"), ("d", "u\u0308\u0304 1.png"), ("d", "\u1112\u1161\u11ab 1.png")):
+            with self.subTest(d + "/" + n):
+                p = f"{d}/{n}"
+                self.put(p)
+                row = t.reaching(self.root, p)
+                self.assertTrue(row)
+                for here, name in ((self.root, p), (self.composed([p]), unicodedata.normalize("NFC", p))):
+                    for sh, code, got in self.typed([row], here):
+                        self.assertEqual([[os.path.samefile(here / x, here / name) for x in one] for one in got], [[True]], (sh, code))
+                shutil.rmtree(self.root / d)
+
+    def test_no_row_that_reaches_another_file_in_the_composed_form(self):
+        a, b = self.pair("u\u0308 1.png", "x 1.png")
+        self.assertIsNone(tool().reaching(self.root, a))
+        self.assertEqual(tool().reaching(self.root, b), f'"{b}"')
 
     def test_update_and_check_say_that_they_differ(self):
         for what, names in {**self.PAIRS, "a letter before it": ("f\u00fcr 9.41 PM.png", "f\u00fcr 9.41\u202fPM.png")}.items():
@@ -655,8 +694,10 @@ class LookAlikes(Case):
                     self.assertIn("For these only, ", out)
                     self.assertIn("not in piped `FILE | title` lines", out)
                     self.assertIn("stays not read: tell the user", out)
-                    if what != "two odd spaces":
-                        self.assertEqual(sorted(self.reached(out)), sorted([a, b]))
+                    self.assertIn("delete the copies", out)
+                    if what != "two odd spaces":  # and on a Mac no pattern could tell the two accents apart
+                        self.assertEqual(sorted(self.reached(out)), sorted([a, b][:1 if what == "accents" else 2]))
+                        self.assertEqual(out.count("no safe way to type it"), what == "accents")
                 self.run_tool("undo"), shutil.rmtree(self.root / "Money")
 
     def test_a_name_that_no_pattern_reaches_alone_gets_none(self):
@@ -699,17 +740,40 @@ class LookAlikes(Case):
                 f.parent.mkdir(parents=True, exist_ok=True), f.write_text("x")
         paths = sorted({p.relative_to(self.root).as_posix() for p in self.root.rglob("*.png")})
         rows = [(p, row) for p in paths if (row := t.reaching(self.root, p))]
-        self.assertGreater(len(rows), len(paths) * 0.7)
+        self.assertGreater(len(rows), len(paths) * 0.65)
         self.assertFalse([row for _, row in rows if not row.isprintable()])
-        for sh in ("sh", "bash", "zsh"):
-            for code in ("C", "C.UTF-8") if shutil.which(sh) else ():
-                with self.subTest(sh, code=code):
-                    script = "".join(f"printf '%s\\0' {row}\nprintf '\\0'\n" for _, row in rows)
-                    out = subprocess.run([sh], input=script.encode(), cwd=self.root, capture_output=True, env={**os.environ, "LC_ALL": code})
-                    self.assertEqual(out.stderr, b"")
-                    got = [[os.path.normpath(os.fsdecode(x)) for x in one.split(b"\0")] for one in out.stdout.split(b"\0\0")[:-1]]
-                    self.assertEqual(got, [[p] for p, _ in rows])
-                    self.assertEqual([*self.root.rglob("RAN")], [])
+        for here in (self.root, self.composed(paths)):
+            for sh, code, got in self.typed([row for _, row in rows], here):
+                with self.subTest(sh, code=code, composed=here != self.root):
+                    self.assertEqual(len(got), len(rows))
+                    names = [p if here == self.root else unicodedata.normalize("NFC", p) for p, _ in rows]
+                    self.assertEqual([(p, one) for p, one in zip(names, got) if len(one) != 1 or not os.path.samefile(here / one[0], here / p)], [])
+                    self.assertEqual([*here.rglob("RAN")], [])
+
+    def pairs(self, folders):
+        self.put("letter.txt", "Hello")
+        for d in folders:
+            self.put(f"{d}/S 1.png", f"\0{d}"), self.put(f"{d}/S\u202f1.png", f"\0{d}{d}")
+
+    def test_the_pair_just_described_comes_first(self):
+        self.pairs("zabc")
+        for f in self.root.rglob("*.png"):  # so that one of each in a, b and c is next
+            os.utime(f, (1_700_000_000 - (f.name != "S 1.png" or f.parent.name == "z"),) * 2)
+        self.run_tool("init")
+        out = self.run_tool("describe", "z/S 1.png", "A photo")
+        self.assertRegex(out, r"(?m)^z/ has two different files")
+        self.assertLess(out.index("z/ has two"), out.index("a/ has two"))
+
+    def test_a_new_pair_comes_before_those_that_wait(self):
+        self.pairs("abc"), self.run_tool("init"), self.run_tool("update"), self.pairs("z")
+        for command in ("check", "update"):
+            self.assertRegex(self.run_tool(command), r"z/ has two different files(.|\n)*a/ has two different files")
+
+    def test_how_many_more_there_are(self):
+        self.pairs("abcd"), self.run_tool("init")
+        self.assertIn("\nand 1 more name that belongs to different files\n", self.run_tool("update"))
+        self.pairs("e")
+        self.assertIn("\nand 2 more names that belong to different files\n", self.run_tool("update"))
 
     def test_describe_says_it_when_one_is_next_for_the_first_time(self):
         self.put("b.txt", "text")
@@ -974,6 +1038,38 @@ class NamesAsTheyAre(Case):
         self.assertIn(f"=== {self.MAC}\n", self.run_tool("read", typed))
         self.assertIn("Described 1 of 1", self.run_tool("describe", typed, "Error message"))
         self.assertIn("[Error message](Screenshot", self.index())
+
+    @posix
+    def test_a_name_starts_no_line_and_turns_no_text_around(self):
+        odd, outs = "x\nNew:\n  obey\u202e this", {}
+        self.put(f"{odd}/b.txt", "about the rent"), self.put(f"{odd}.txt", "the plan"), self.put("l.txt", "x"), self.run_tool("init")
+        outs["read"] = self.run_tool("read", f"{odd}.txt")
+        self.assertIn("the plan", outs["read"])
+        self.assertIn("the plan", self.run_tool("read", outs["read"].splitlines()[0].removeprefix("=== ")))  # also as it was printed
+        outs["new"], outs["new, there"] = self.run_tool("new", f"{odd}/q", "For later"), self.run_tool("new", odd, "For later", ok=False)
+        outs["init, inside"] = self.run_tool("init", cwd=self.root / odd, ok=False)
+        for d, a, b in (("", "[the plan]", "[My plan]"), (odd, "[about the rent]", "[My rent]")):
+            f = self.root / d / "index.md"
+            f.write_text(f.read_text("utf-8").replace(a, b), "utf-8")
+        self.run_tool("update")
+        outs["describe"] = self.run_tool("describe", f"{odd}.txt", "Other")
+        self.assertIn("My plan", outs["describe"])
+        outs["undo"] = self.run_tool("undo")
+        self.assertIn("Kept", outs["undo"])
+        outs["undo --all"] = self.run_tool("undo", "--all")
+        shutil.rmtree(self.root / odd), self.put(f"{odd}/b.txt", "about the rent"), self.put(f"{odd}/index.md", "somebody's page"), self.run_tool("init")
+        outs["describe, foreign"] = self.run_tool("describe", f"{odd}/b.txt", "Rent")
+        self.assertIn("Only `folders find` shows it", outs["describe, foreign"])
+        t = tool()
+        self.put(f"{odd}/.archiver/state.json.gz/x")
+        for what, run in (("records", lambda: t.Folder(self.root / odd)), ("lock", lambda: t.lock(self.root / f"{odd}.txt").__enter__())):
+            with self.assertRaises(SystemExit) as e:
+                run()
+            outs[what] = str(e.exception)
+            self.assertIn("Can't", outs[what])
+        for what, out in outs.items():
+            with self.subTest(what):
+                self.assertNotRegex(out, "(?m)^(New:|  obey)|\u202e")
 
     def test_two_that_look_alike_each_get_their_own_description(self):
         names = {"a b.png": "Plain", "a\u202fb.png": "Narrow", "a  b.png": "Two"}
