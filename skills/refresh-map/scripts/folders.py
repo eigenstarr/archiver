@@ -38,6 +38,7 @@ import os
 import pathlib
 import posixpath
 import re
+import shlex
 import shutil
 import signal
 import stat
@@ -1343,7 +1344,7 @@ def sound(data):
     prints, news = data.get("indexes", {}).values(), data.get("news", {})
     return (all_(dict, entries) and all_(list, prints) and all_(list, news.values()) and all_(str, [p for k in ("new", "changed", "gone") for p in news.get(k, [])])
             and all(isinstance(m, list) and len(m) == 2 and all_(str, m) for m in news.get("moved", [])) and all_(int, [data.get("ran", 0)])
-            and all_(str, [*data.get("folders", {}).values(), *data.get("made", []), *data.get("listed", []), *data.get("typed", []), *data.get("notices", []), *data.get("missed", []), *itertools.chain(*prints)])
+            and all_(str, [*data.get("folders", {}).values(), *data.get("made", []), *data.get("listed", []), *data.get("typed", []), *data.get("notices", []), *data.get("missed", []), *data.get("next", []), *data.get("skipped", []), *itertools.chain(*prints)])
             and all(isinstance(x, list) and len(x) == 2 and isinstance(x[0], str) for x in data.get("told", {}).values())
             and all(isinstance(e.get("hash"), str) and all_((str, type(None)), map(e.get, ("title", "note", "at", "by", "shown", "was", "private"))) and all_(list, [e.get("head", []), e.get("stamp", [])])
                     and all_(str, e.get("head", [])) and all_(int, [*e.get("stamp", []), e.get("waiting") or 0]) for e in entries))
@@ -1356,6 +1357,7 @@ class Folder:
         self.notes, self.failed, self.foreign = [], [], []
         self.files, self.dirs, self.others, self.leftovers, self.audiences, self.splits, self.unfinished = {}, [""], {}, [], {}, {}, {}
         self.state = {"files": {}, "folders": {}, "indexes": {}, "gone": {}, "made": [], "listed": [], "news": {}, "typed": [], "missed": []}  # typed: folders whose line a person wrote; missed: gone files in `loose`
+        self.state.update(next=[], skipped=[])  # the files without text that `describe` named last, and those that were passed over then
         self.state.update(told={}, notices=[])  # what of the news a note has told, see `tell`; and what we say once, until a session or `update` has said it
         self.places = None  # until `scan`
         self.fresh, self.stale = True, False  # stale: an older version of this tool read the files
@@ -1385,6 +1387,7 @@ class Folder:
         self.away = set()  # files that are only online now
         self.arrived, self.seen = set(), {}  # and what we read of files with numbers that `blank` leaves out
         self.bodies = {}  # the indexes as we last took them over
+        self.clues, self.holding = {}, {}  # for `affected`: the words of a file, and the files that have a word
 
     def once(self, notice):
         self.notes.append(notice)
@@ -2209,6 +2212,96 @@ def find_root(start="."):
     sys.exit("No Archiver setup here. `folders init` makes one. It puts an index.md in every folder, so an agent only runs it when asked to map this folder.")
 
 
+# ---------------------------------------------------------------- what a new file may make untrue
+
+COMMON = frozenset("""the and for that this with from you your are was has have had not but all our will can its they their them which who what when where there here been more than then also only into out one two new now may any other after
+before over about per each until still just please dear hello regards sincerely thank thanks kind best yes date subject page attached copy file document scan image img screenshot monday tuesday wednesday thursday friday saturday sunday
+january february march april june july august september october november december""".split())
+JOINT = "[-‐‑–]"
+RUN = re.compile(rf"[^\W_]+(?:{JOINT}[^\W_]+)*")
+SENTENCE = re.compile(r"\n|(?<=\w{4}[.!?])\s+|(?<=;)\s")
+REPLACES = re.compile(r"(?i)\b(?:replac|supersed|amend|instead|no longer|cancel|ersetz|remplac|reemplaz)")
+
+
+@functools.lru_cache(100_000)
+def meant(run):
+    """What a run of letters and digits can be compared by: its numbers with what they are worth, its words, and whether it starts with a capital."""
+    numbers, words, parts = {}, [], re.split(JOINT, run)
+    for x in [*parts, *(["".join(parts)] if len(parts) > 1 and re.search(r"\d", run) else [])]:
+        w = simple(x)
+        if re.search(r"\d", w):
+            if re.fullmatch(r"(?:19|20)\d\d", w):
+                numbers[w] = 0.4
+            elif re.search(r"\d{4}", w) or re.fullmatch(r"[a-z]{1,4}\d{1,3}[a-z]{0,3}", w):
+                numbers[w] = 2
+            if m := re.fullmatch(r"([a-z]\d+|\d{4,})[a-z]{1,4}", w):  # W-2 in W-2c, 1099 in 1099-INT
+                numbers[m[1]] = 2
+            w = re.match(r"[^\W\d]*", w)[0]  # as in handbook2
+        if len(w) > 2 and w not in COMMON:
+            words.append((w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else w, x[0].isupper()))
+    return numbers, words
+
+
+def clues(text):
+    """The words that tell what a text is about, and what each is worth: the number of a form, policy or invoice 2, a name 1, another word 0.5, a year 0.4."""
+    numbers, names, words, either = {}, set(), set(), set()
+    for s in SENTENCE.split(text):
+        row = RUN.findall(s)
+        for i, run in enumerate(row):
+            found, said = meant(run)
+            numbers.update(found)
+            for w, capital in said:  # a word is no name only because a sentence starts with it
+                (words if not capital else names if i or len(row) > 1 and not row[1][0].islower() else either).add(w)
+    return {**dict.fromkeys(either, 0.5), **numbers, **dict.fromkeys(names, 1), **dict.fromkeys(words, 0.5)}
+
+
+def affected(f, path, among, most=5):
+    """The files in `among` that a new or changed file most likely makes untrue, the best first. A guess from the words they share, worth more the fewer files have them.
+    Only the new file is opened. Of the others we take what the records say, so that this stays quick in a large folder."""
+    files = f.state["files"]
+    e, near = files[path], {p for p in among if p != path and (files[p].get("head") or files[p].get("title"))}
+    about = "\n".join(filter(None, [text(f.root / path, 20_000) if e.get("head") and path not in f.away else "", e.get("title"), e.get("note")]))
+    if not about or any(files[p]["hash"] == e["hash"] for p in near):  # a copy says nothing new
+        return []
+    for p in near - f.clues.keys():
+        title, note = files[p].get("title") or "", files[p].get("note") or ""
+        called = {*clues(f"{stem(p)}\n{title}")}
+        f.clues[p] = called, called | {*clues("\n".join([*files[p].get("head", []), note]))}, {w for w, x in clues(f"{title}\n{note}").items() if x == 1}
+        for w in f.clues[p][1]:
+            f.holding.setdefault(w, set()).add(p)
+    ours = {**clues(stem(path)), **clues(about)}
+    replaced = {w for s in SENTENCE.split(about) if REPLACES.search(s) for w in clues(s)}
+    have = {w: found for w in ours if (found := f.holding.get(w, set()) & near)}
+    worth = {w: ours[w] * math.log((len(near) + 1) / len(found)) * (3 if w in replaced else 1) for w, found in have.items()}
+    rare = [w for w, found in have.items() if len(found) <= max(2, len(near) ** 0.5)]
+    score = {}
+    for p in {p for w in rare for p in have[w] if ours[w] >= 1 or ours[w] == 0.5 and w in f.clues[p][0]}:
+        called, words, _ = f.clues[p]
+        score[p] = math.fsum(worth[w] * (2 if w in called else 1) for w in have.keys() & words) * (1.15 if parent(p) == parent(path) else 1)
+    forms = {w for w in ours if re.fullmatch(f"(?ix){TAX_FORM}", w)}
+    same = {p: sum(ours[w] == 1 for w in have.keys() & f.clues[p][1]) for p in score if forms & f.clues[p][0]}
+    for p in same:
+        if same[p] < max(same.values()) and f.clues[p][2] - ours.keys():  # the same form of somebody else
+            del score[p]
+    best, out = max(score.values(), default=0), {}
+    for p in sorted(score, key=lambda p: (-score[p], p)):
+        if score[p] > best * 0.2:
+            out.setdefault(files[p]["hash"], p)  # of several copies one
+    return [*out.values()][:most]
+
+
+def quoted(path):
+    """A name in a row of names, as a shell takes it."""
+    s = bare(path)
+    return shlex.quote(s) if '"' in s else f'"{s}"'
+
+
+def may_change(f, among):
+    """A way to ask for the names after `may change`. It stops looking after some seconds: these are hints, and nobody should wait long for them."""
+    until = time.monotonic() + 10
+    return lambda p: ", ".join(map(quoted, affected(f, p, among))) if time.monotonic() < until else ""
+
+
 # ---------------------------------------------------------------- reports
 
 LISTED = 30  # how many names of one kind a report shows
@@ -2256,12 +2349,16 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
 
     def about(p):
         said = files[p].get("title") or p in copies and not files[p].get("head") and f"same file as /{bare(copies[p])}"
-        return shown(p) if paths else f"{bare(p)}: {said or auto_title(p, files[p], f.common())}"
+        if paths:
+            return shown(p)
+        others = hint(p)
+        return f"{bare(p)}: {said or auto_title(p, files[p], f.common())}" + (f"\n    may change: {others}" if others else "")
 
     advice = ["A new or changed file can make an older description wrong. Read it before relying on those."] if new or changed else []
     fine = f"Up to date: {count(len(files))} in {len(f.dirs)} folder{'s' * (len(f.dirs) != 1)}."
     named, waiting = (new, []) if paths else apart(f, new)
     copies = {} if paths or not (named or changed) else f.copies()
+    hint = may_change(f, () if paths else files.keys() - {*new})
     some("New", named, about)
     some("Changed", changed, about)
     some("Moved", moved, lambda m: f"{say(m[0])} -> {say(m[1])}")
@@ -2540,25 +2637,34 @@ def cmd_read(a):
     return bad > 0
 
 
-def still_unread(files):
-    """What is left after some of the files that nobody has read were described. Old Office files are not named: only the user can turn them into something we read."""
-    names = [f'"{bare(p)}"' for p in files if os.path.splitext(p)[1].lower() not in OLD][:3]
-    return [f"{count(len(files))} {'is' if len(files) == 1 else 'are'} still not read" + (f". Next: {', '.join(names)}" if names else ", in an older Office format.")] if files else []
+def still_unread(f, files, done):
+    """What is left after some of the files that nobody has read were described. Old Office files are not named: only the user can turn them into something we read.
+    One that we named last time and that was passed over comes last, because it may be one that the reader can't open."""
+    if not files:
+        return []
+    s = f.state
+    at = [i for i, p in enumerate(s["next"]) if p in done]
+    passed = [p for i, p in enumerate(s["next"]) if at and p not in done and (len(at) > 1 or i < at[0])]
+    s["skipped"] = [p for p in [*(p for p in s["skipped"] if p not in passed), *passed] if p in files]
+    s["next"] = sorted((p for p in files if os.path.splitext(p)[1].lower() not in OLD), key=lambda p: s["skipped"].index(p) if p in s["skipped"] else -1)[:3]
+    return [f"{count(len(files))} {'is' if len(files) == 1 else 'are'} still not read" + (f". Next: {', '.join(map(quoted, s['next']))}" if s["next"] else ", in an older Office format.")]
 
 
 def cmd_describe(a):
     root = find_root()
     rows = [(a.file, a.title, a.note)] if a.file else [tuple(x.strip() for x in (line.split("|", 2) + ["", ""])[:3]) for line in sys.stdin if line.strip()]
-    good, touched, theirs = 0, set(), []
+    good, touched, theirs, done, fresh = 0, set(), [], set(), []
     with lock(root, make=False) as mine:
         f = Folder(root, writing=mine)
         f.load()
         before = unread(f)
+        news = {*before, *f.state["news"].get("new", []), *f.state["news"].get("changed", [])}
         find = places(root, [*f.state["files"], *f.dirs[1:], *f.others])
         for file, title, note in rows:
             fits = find(file)
             path = fits[0] if len(fits) == 1 else None
             e = f.state["files"].get(path, {})
+            own = not title  # what an agent has just made says itself what it is, and the agent knows what it is about
             if not title and e.get("by") == "header" and e.get("title"):
                 title, note = e["title"], e["note"]
             if path is None or not title:
@@ -2566,6 +2672,8 @@ def cmd_describe(a):
                 continue
             good += 1
             touched.add(parent(path))
+            done.add(path)
+            fresh += [path] * (path in news and path not in fresh and not own)
             old = "; ".join(filter(None, (e["title"], e.get("note")))) if e.get("by") == "hand" else f.state["folders"].get(path) if path in f.state["typed"] else None
             if old and old != "; ".join(filter(None, (title, note))):
                 theirs.append(f"  {path}: {old}")
@@ -2576,10 +2684,13 @@ def cmd_describe(a):
                 f.state["folders"][path] = "; ".join(x for x in (title, note) if x)
                 f.state["typed"] = [p for p in f.state["typed"] if p != path]
         left = apart(f, f.state["news"].get("new", []))[1]  # as `update` lists them
+        left = still_unread(f, left, done) if len(left) < len(before) else []
+        hint = may_change(f, f.state["files"].keys() - {*done, *f.state["news"].get("new", [])})
+        hints = [f'{quoted("/" + p)} may change: {others}' for p in fresh if (others := hint(p))]
         f.save()
     print("\n".join([f"Described {good} of {len(rows)}.", *f.failed, *(["This replaced a person's words. Put back what still holds:", *theirs] if theirs else []),
                      *(f"Only `folders find` shows it, because {d}{INDEX} is somebody else's." for d in f.foreign if d in touched),
-                     *still_unread(left if len(left) < len(before) else [])]))
+                     *hints[:5], *([f"and {count(len(hints) - 5).replace(' file', ' more file')} that may change others"] if len(hints) > 5 else []), *left]))
     return good < len(rows) or bool(f.failed)
 
 

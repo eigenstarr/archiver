@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+- `folders update` and `folders check` name, under each new or changed file, up to five older files that it may make untrue: `may change: "House/lease.pdf", "House/plan.txt"`. `folders describe` does the same for a scan, a photo or a new file that was just described. A W-2 that arrives, for example, points to the note that calls it missing. It is a hint, made by the script without AI from the words that both files have, such as names, forms and policy numbers. A scan that nobody has described yet has no text to compare, so it is neither named nor gets such a line. The notes at the start of a session and with a message stay as they were.
+- When you ask Claude to bring the map up to date, it looks at those files first and corrects what is no longer true.
+- A scan or photo that was passed over is named last by `folders describe`, and no longer first each time.
+
 ## 0.4.0 - 2026-12-28
 
 - `folders update` and `folders check` end with the files that nobody has read yet: scans, photos and older Office files. They stay on this list until they are described. Files that are only online are not on it, nor are exact copies of a described one. It shows 30 at a time, the newest first. One that is new since the last update stands at the top, marked `(new)`, and no longer under `New`. The note at the start of a session only says how many there are.
