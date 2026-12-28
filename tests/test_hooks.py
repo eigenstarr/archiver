@@ -462,8 +462,8 @@ class NamesAsShown(Case):
     @unittest.skipIf(os.name == "nt", "Windows has no such names")
     def test_that_fit_two_files_find_neither(self):
         self.put("a\u200b.txt", "ONE"), self.put("a\u200c.txt", "TWO"), self.run_tool("init")
-        self.assertIn("No such file: a.txt", self.run_tool("read", "a.txt", ok=False))
-        self.assertIn("No such file: a.txt", self.run_tool("describe", "a.txt", "t", ok=False))
+        self.assertIn("Several files fit a.txt: ", self.run_tool("read", "a.txt", ok=False))
+        self.assertIn("Several files fit a.txt: ", self.run_tool("describe", "a.txt", "t", ok=False))
         self.put("a.txt", "THREE")
         self.assertIn("THREE", self.run_tool("read", "a.txt"))
 

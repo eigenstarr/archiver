@@ -174,8 +174,8 @@ PACKED = {*WORD, *EXCEL, *SLIDES, *OPEN, ".pdf"}
 AGAIN = {*WORD, *EXCEL, *SLIDES, *OPEN, ".eml", ".mbox", ".csv", ".tsv", ".html", ".htm", ".rtf"}
 LOCKED = "[has a password, so it can't be read here: ask for a copy without one]"
 GOOGLE = {".gdoc", ".gsheet", ".gslides", ".gform", ".gdraw"}  # what Google Drive puts on a computer: an address and the owner's, no text
-OLD = {".doc": "docx", ".xls": "xlsx", ".ppt": "pptx", ".msg": ""}  # what we can't read, and what to turn it into
-TO_LOOK_AT = {*OLD, ".pdf", ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".heif", ".avif"}  # what someone can read for us when it has no text
+OLD = {".doc": "docx", ".xls": "xlsx", ".ppt": "pptx", ".msg": "", ".dot": "docx", ".xlt": "xlsx", ".xlsb": "xlsx", ".pps": "pptx", ".pot": "pptx"}  # what we can't read, and what to turn it into
+TO_LOOK_AT = {*OLD, ".pdf", ".png", ".jpg", ".jpeg", ".jfif", ".gif", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".heics", ".heif", ".hif", ".avif", ".jp2", ".jpe", ".dng"}  # what someone can read for us when it has no text
 # For attachments without a name.
 KINDS = {"wordprocessingml": ".docx", "spreadsheetml": ".xlsx", "presentationml": ".pptx", "opendocument.text": ".odt", "opendocument.spreadsheet": ".ods", "opendocument.presentation": ".odp", "pdf": ".pdf", "html": ".html", "rtf": ".rtf"}
 # Excel's own number formats, by number, in the few shapes that shape() tells apart.
@@ -675,6 +675,10 @@ class Enough(Exception):
     """This file has had its share of our time."""
 
 
+class NotRun(Exception):
+    """pdftotext is there, but it did not run, so we don't know what is in the PDF."""
+
+
 class Reader:
     """One look inside a file. A brief one is for an index: only the start, and no figures from a table."""
 
@@ -827,7 +831,13 @@ class Reader:
             finally:
                 self.wait -= time.monotonic() - start
         if path:
-            return shape(decode(run(str(path)).stdout))
+            try:
+                out = run(str(path))
+            except OSError:
+                raise NotRun
+            if not out.stdout.strip() and not 0 <= out.returncode < 126:  # what a shell or the system says when a program can't start or is killed
+                raise NotRun
+            return shape(decode(out.stdout))
         data = f.read()
         out = run("-", input=data)
         if out.returncode:  # not every pdftotext reads from a pipe
@@ -1085,6 +1095,9 @@ def look(path, size=DEPTH, brief=False, say=None):
                         break
     except Enough:
         r.cut = True
+    except NotRun:
+        if brief:
+            raise
     except Exception:  # a damaged or locked file reads as "no text", and never stops the run
         out, r.missed, r.cut = [], [], False
     if say is not None:
@@ -1099,7 +1112,7 @@ def text(path, size=DEPTH):
 
 
 def head(path):
-    """The first readable lines of a file, or [] when it has no text we can get at."""
+    """The first readable lines of a file, or [] when it has no text we can get at. NotRun when that is not the file's doing."""
     return [x for x in (tidy(x).strip(" #*-") for x in look(path, 4000, True)[0].splitlines()) if x]
 
 
@@ -1208,10 +1221,14 @@ def stem(path):
 HIDDEN = re.compile("[\u034f\u115f\u1160\u2800\u3164\uffa0\ufe00-\ufe0f\U000e0100-\U000e01ef]")  # they print as nothing, whatever their category
 
 
+def bare(path):
+    """A name as a list prints it: the real one, so that it can be opened, without what begins a line, hides or turns text around."""
+    return "".join(c for c in path if unicodedata.category(c) not in ("Cc", "Cf", "Co", "Zl", "Zp") and not HIDDEN.match(c))
+
+
 def clean(path):
-    """A name as a note may print it: one line, nothing invisible, nothing that looks like a tag or the end of a quote."""
-    s = "".join(c for c in path if unicodedata.category(c) not in ("Cc", "Cf", "Co", "Zl", "Zp") and not HIDDEN.match(c))
-    return re.sub(r"\s+", " ", s.translate({60: "‹", 62: "›", 34: "'"}))
+    """A name as a note may print it: also nothing that looks like a tag, the end of a quote or a gap."""
+    return re.sub(r"\s{2,}", " ", bare(path).translate({60: "‹", 62: "›", 34: "'"}))
 
 
 def cut(s):
@@ -1689,7 +1706,10 @@ class Folder:
                     now[path] = e
                     continue
                 h = digest(full, st)
-                lines = head(full) if not online(st) else []
+                try:
+                    lines = head(full) if not online(st) else []
+                except NotRun:
+                    lines, pdf = [], False
                 top = header(full) if path.lower().endswith(".md") and not online(st) else {}
                 about, lines = "\n".join([stem(path), *lines]), lines[:12]
                 hide = self.private(full, st, lines)
@@ -1718,8 +1738,10 @@ class Folder:
                 again = again or "stamp" not in e
                 e["stamp"] = stamp
                 if again or hide != e.get("private"):  # we read it better now, or its permissions changed
+                    if e.get("head"):  # then our line can hold text that must not stay
+                        e.pop("shown", None)
+                    e.pop("was", None)
                     e.update(head=lines, private=hide, **scan)
-                    e.pop("shown", None), e.pop("was", None)
                     if e.get("by") == "header":
                         e.update(title=top.get("title") or pathlib.Path(path).stem, note=top.get("description", "")) if top else e.update(title="", note="")
                 now[path] = e
@@ -2184,7 +2206,7 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
     Files that are not read yet stand at the end, also new ones. A note names a new one like any other, and that of a session says how many there are.
     An empty lead goes on with a note that has begun, and `room` is what that left of the length."""
     files, out, notes = f.state["files"], [], f.notes + broken(f, paths, limit) if lead is None else []
-    say = shown if paths else clean  # the way `places` knows them too
+    say = shown if paths else bare
 
     def some(label, rows, show=say):
         if rows:
@@ -2201,8 +2223,8 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
                 out.append(f"  and {len(rows) - len(out) + first} more" + ("; `update` lists 30 at a time" if rows is not due else ""))
 
     def about(p):
-        said = files[p].get("title") or p in copies and not files[p].get("head") and f"same file as /{clean(copies[p])}"
-        return shown(p) if paths else f"{clean(p)}: {said or auto_title(p, files[p], f.common())}"
+        said = files[p].get("title") or p in copies and not files[p].get("head") and f"same file as /{bare(copies[p])}"
+        return shown(p) if paths else f"{bare(p)}: {said or auto_title(p, files[p], f.common())}"
 
     advice = ["A new or changed file can make an older description wrong. Read it before relying on those."] if new or changed else []
     fine = f"Up to date: {count(len(files))} in {len(f.dirs)} folder{'s' * (len(f.dirs) != 1)}."
@@ -2228,7 +2250,7 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
         fit, lines = notes, out + advice + notes or [fine]
         if waiting:
             fresh = {*new}
-            lines += [*no_pdf(waiting), "Not read yet (scans, photos, older Office files):", *(f"  {clean(p)}" + " (new)" * (p in fresh) for p in waiting[:limit])]
+            lines += [*no_pdf(waiting), "Not read yet (scans, photos, older Office files):", *(f"  {bare(p)}" + " (new)" * (p in fresh) for p in waiting[:limit])]
             lines += [f"  and {len(waiting) - limit} more"] * (len(waiting) > limit)
     if lead is None:
         f.state["notices"] = [n for n in f.state["notices"] if n not in fit]
@@ -2305,16 +2327,16 @@ def cmd_init(a):
     if rows:
         print("\nSeveral versions of one document. Read the end as well as the start, and describe which one counts:")
         for r in rows:
-            print("  " + " | ".join(r))
+            print("  " + " | ".join(map(bare, r)))
     if loose:
         print("\nNames that hint at versions or changes:")
         for p in loose:
-            print("  " + p)
+            print("  " + bare(p))
     waiting = unread(f)
     if waiting:
         print("\nNo readable text (scans, photos, older Office files). Look at them if you can:")
         for p in waiting[:40]:
-            print("  " + p)
+            print("  " + bare(p))
         if len(waiting) > 40:
             print(f"  and {len(waiting) - 40} more")
     print("\n".join(f.notes + no_pdf(f.files)))
@@ -2400,25 +2422,37 @@ def cmd_check(a):
 
 
 def places(root, known):
-    """A way to look up files the way people type them: from here or from the top, in either Unicode form, or as our notes print them."""
-    table, printed = {unicodedata.normalize("NFC", p.rstrip("/")): p for p in known}, {}
+    """A way to look up files the way people type them: from here or from the top, exactly, in the other Unicode form, or else as our notes print them,
+    with any kind of space. It gives all files that fit in the first of these ways that fits any: we must not pick one of several names that look alike."""
+    def nfc(s):
+        return unicodedata.normalize("NFC", s)
+
+    def loose(s):
+        return re.sub(r"\s+", " ", s)
+    ways = (lambda s: [s], lambda s: [nfc(s)], lambda s: [loose(nfc(clean(s))), loose(nfc(cut(clean(s))))])  # a note cuts long names
+    tables = []
 
     def find(typed):
         full, tries = pathlib.Path(typed).absolute(), []
         for p in (full, full.parent.resolve() / full.name):  # as typed, then with links to the folder itself followed
             with contextlib.suppress(ValueError):  # another drive on Windows
-                tries.append(unicodedata.normalize("NFC", os.path.relpath(p, root).replace(os.sep, "/")))
-        tries.append(unicodedata.normalize("NFC", typed.strip("/")))
-        for t in tries:
-            if t in table:
-                return table[t]
-        if not printed:
-            for t, p in table.items():
-                for s in {clean(t), cut(clean(t))}:
-                    printed.setdefault(s, []).append(p)
-        fits = next((printed[clean(t)] for t in tries if clean(t) in printed), [])
-        return fits[0] if len(fits) == 1 else None
+                tries.append(os.path.relpath(p, root).replace(os.sep, "/"))
+        tries.append(typed.strip("/"))
+        for i, way in enumerate(ways):
+            if i == len(tables):  # most names are typed exactly, and then the others are not needed
+                tables.append({})
+                for p in known:
+                    for s in {*way(p.rstrip("/"))}:
+                        tables[i].setdefault(s, []).append(p)
+            for t in tries:
+                if way(t)[0] in tables[i]:
+                    return tables[i][way(t)[0]]
+        return []
     return find
+
+
+def not_found(typed, fits):
+    return f"Several files fit {typed}: {few(sorted(fits))}" if fits else f"No such file: {typed}"
 
 
 def no_text(path):
@@ -2433,12 +2467,12 @@ def no_text(path):
 
 
 def few(names):
-    return ", ".join(names[:12]) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
+    return ", ".join(map(bare, names[:12])) + (f" and {len(names) - 12} more" if len(names) > 12 else "")
 
 
 def within(path, missed):
     """An email, and what was attached to it that we can't read."""
-    return f"{path} ({few([name for _, name in missed])})"
+    return f"{bare(path)} ({few([name for _, name in missed])})"
 
 
 def cmd_read(a):
@@ -2447,11 +2481,12 @@ def cmd_read(a):
     f.scan()
     find, bad = places(root, f.files), 0
     for typed in a.files:
-        path = find(typed)
-        if not path:
-            print(f"No such file: {typed}")
+        fits = find(typed)
+        if len(fits) != 1:
+            print(not_found(typed, fits))
             bad += 1
             continue
+        path = fits[0]
         say = []
         body, missed, part = look(root / path, say=say)
         body = "\n".join(x for x in (re.sub(r"[ \t\u00a0]+", " ", x).strip() for x in body.splitlines()) if x).replace(GAP, " ")
@@ -2478,12 +2513,13 @@ def cmd_describe(a):
         f.load()
         find = places(root, [*f.state["files"], *f.dirs[1:], *f.others])
         for file, title, note in rows:
-            path = find(file)
+            fits = find(file)
+            path = fits[0] if len(fits) == 1 else None
             e = f.state["files"].get(path, {})
             if not title and e.get("by") == "header" and e.get("title"):
                 title, note = e["title"], e["note"]
             if path is None or not title:
-                print(f"No title for {file}" if path else f"No such file: {file}")
+                print(f"No title for {file}" if path else not_found(file, fits))
                 continue
             good += 1
             touched.add(parent(path))
@@ -2632,7 +2668,7 @@ def cmd_find(a):
     for p in hits[:a.limit]:
         e = files[p]
         title, old = e.get("title") or auto_title(p, e, common), CHANGED if e.get("title") and e.get("at") != e["hash"] else ""
-        print(" | ".join(x for x in (p, tidy(title), f"{e.get('note', '')} {old}".strip()) if x))
+        print(" | ".join(x for x in (bare(p), tidy(title), f"{e.get('note', '')} {old}".strip()) if x))
         missing = found[p][1] - match(f"{p} {title} {e.get('note', '')}")
         if missing:
             blocks = re.split(r"\n\s*\n", text(root / p))  # a row of a sheet stays whole
