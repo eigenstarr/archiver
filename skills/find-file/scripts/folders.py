@@ -1361,11 +1361,13 @@ class Folder:
         self.fresh, self.stale = True, False  # stale: an older version of this tool read the files
         self.stored, self.settled = None, False  # the records as they are on the disk; whether the time of this run lets us trust one more file
         f = root / STATE
-        if f.is_file():
-            try:
-                raw = f.read_bytes()
-            except OSError as e:
-                sys.exit(f"Can't read the records in {root / HOME}: {e.strerror}. If part of this folder is closed to other people, only the person who set it up can run this.")
+        try:  # and not first ask whether it is there: Windows may say no while another run replaces it
+            raw = patiently(f.read_bytes)
+        except FileNotFoundError:
+            raw = None
+        except OSError as e:
+            sys.exit(f"Can't read the records in {root / HOME}: {e.strerror}. If part of this folder is closed to other people, only the person who set it up can run this.")
+        if raw is not None:
             try:
                 self.stored = gzip.decompress(raw).decode()
                 data = json.loads(self.stored)
@@ -1376,7 +1378,7 @@ class Folder:
                 self.stale = not isinstance(data.get("reader"), int) or data["reader"] < READER
             except Exception:
                 if writing and rebuild:
-                    f.replace(f.with_suffix(".broken"))
+                    patiently(f.replace, f.with_suffix(".broken"))
                 self.once("The records were damaged. Rebuilt them from the indexes.")
         self.wrote = {x for v in self.state["indexes"].values() for x in v}  # fingerprints of indexes nobody has edited
         self.ran = self.state.get("ran", 0)
@@ -2041,7 +2043,7 @@ PAUSES = (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1)
 
 
 def patiently(do, *args):
-    """Windows refuses to replace or delete a file while another program has it open, often only for a moment."""
+    """Windows refuses to replace or delete a file while another program has it open, and to read one that is just being replaced. Often only for a moment."""
     for pause in PAUSES if WINDOWS else ():
         try:
             return do(*args)
@@ -2395,19 +2397,22 @@ def cmd_update(a):
             if a.paths and not f.fresh:  # of what no note has told, the part that this run found
                 now = {*result[0], *result[1], *result[2], *(b for _, b in result[3])}
                 result = (*([x for x in rows if (x if isinstance(x, str) else x[1]) in now] for rows in f.untold()), result[4])
-            elif not a.paths:  # everything since someone last asked, and what fits in the report has then been told
-                result, news = (*f.unseen, result[4]), f.state["news"]
+            elif not a.paths:  # everything since someone last asked
+                result = (*f.unseen, result[4])
+            renew_agents(f)
+            f.save()
+            print(report(f, *result, paths=a.paths), flush=True)
+            if late() or not mine():  # what counts as told is written down after printing: if we are stopped in between, it is told twice and not never
+                return
+            if not a.paths:  # what fitted in the report
+                news = f.state["news"]
                 named, waiting = apart(f, news.get("new", []))
                 lists = {k: v[:LISTED] for k, v in news.items()} | {"new": named[:LISTED] + waiting[:LISTED]}
                 printed = {x[1] if k == "moved" else x for k in news for x in lists[k]}
                 f.state["news"] = {k: rest for k, v in news.items() if (rest := [x for x in v if x not in lists[k]])}
                 f.state["told"] = {p: x for p, x in f.state["told"].items() if p not in printed or p != x[0]}
-            renew_agents(f)
-            f.save()
-            print(report(f, *result, paths=a.paths), flush=True)
-            if not late() and mine():  # after printing: if we are stopped in between, it is told twice and not never
-                with contextlib.suppress(OSError):
-                    f.record()
+            with contextlib.suppress(OSError):
+                f.record()
             return
 
 
@@ -2535,6 +2540,12 @@ def cmd_read(a):
     return bad > 0
 
 
+def still_unread(files):
+    """What is left after some of the files that nobody has read were described. Old Office files are not named: only the user can turn them into something we read."""
+    names = [f'"{bare(p)}"' for p in files if os.path.splitext(p)[1].lower() not in OLD][:3]
+    return [f"{count(len(files))} {'is' if len(files) == 1 else 'are'} still not read" + (f". Next: {', '.join(names)}" if names else ", in an older Office format.")] if files else []
+
+
 def cmd_describe(a):
     root = find_root()
     rows = [(a.file, a.title, a.note)] if a.file else [tuple(x.strip() for x in (line.split("|", 2) + ["", ""])[:3]) for line in sys.stdin if line.strip()]
@@ -2542,6 +2553,7 @@ def cmd_describe(a):
     with lock(root, make=False) as mine:
         f = Folder(root, writing=mine)
         f.load()
+        before = unread(f)
         find = places(root, [*f.state["files"], *f.dirs[1:], *f.others])
         for file, title, note in rows:
             fits = find(file)
@@ -2563,9 +2575,11 @@ def cmd_describe(a):
             else:
                 f.state["folders"][path] = "; ".join(x for x in (title, note) if x)
                 f.state["typed"] = [p for p in f.state["typed"] if p != path]
+        left = apart(f, f.state["news"].get("new", []))[1]  # as `update` lists them
         f.save()
     print("\n".join([f"Described {good} of {len(rows)}.", *f.failed, *(["This replaced a person's words. Put back what still holds:", *theirs] if theirs else []),
-                     *(f"Only `folders find` shows it, because {d}{INDEX} is somebody else's." for d in f.foreign if d in touched)]))
+                     *(f"Only `folders find` shows it, because {d}{INDEX} is somebody else's." for d in f.foreign if d in touched),
+                     *still_unread(left if len(left) < len(before) else [])]))
     return good < len(rows) or bool(f.failed)
 
 

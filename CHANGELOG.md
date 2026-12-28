@@ -10,6 +10,9 @@
 - When a file moves to a name with a line break in it, the rest of that name no longer starts a line of its own in what `folders find` and `folders update` print.
 - Titles that the script makes from a file's name or first words no longer carry invisible characters, or ones that turn text around. What you or an agent wrote stays as it is.
 - Claude now looks at up to three scans or photos and describes them before it opens more. With many open at once, two of them could get each other's description.
+- After scans or photos were described, `folders describe` says how many files are still not read and names the next three, so that Claude goes through all of them and not only the new ones.
+- What `folders update` found is told again by the next one if it was stopped before it could print it. Before, it was lost.
+- On Windows, a command that reads the records at the moment another one replaces them now waits for up to two seconds and tries again. Before, it could stop with "Can't read the records".
 - What `folders init` lists as files without readable text are now only scans, photos and older Office files. Films, archives and the like are left out, and so are files that are only online.
 - `folders read` also says what to do about `.dot`, `.xlt`, `.pps`, `.pot` and `.xlsb` files.
 - When an update was stopped halfway and you then wrote in an index, the script's own lines there for files without text are no longer taken for lines that you typed.

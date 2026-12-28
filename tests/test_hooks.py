@@ -499,8 +499,8 @@ class SlowUpdate(Case):
         home = self.root / "p"
         for d in ("hooks", "scripts"):
             shutil.copytree(TOOL.parent.parent / d, home / d)
-        tool = home / "scripts/folders.py"
-        tool.write_text("import time\nif __name__ == '__main__': time.sleep(4)\n" + tool.read_text("utf-8"), "utf-8")
+        slow, records, read = home / "scripts/folders.py", self.root / "docs/.archiver/state.json.gz", tool().patiently  # Windows refuses it while they are replaced
+        slow.write_text("import time\nif __name__ == '__main__': time.sleep(4)\n" + slow.read_text("utf-8"), "utf-8")
         self.put("tmp/x"), self.put("docs/a.txt"), self.run_tool("init", "docs"), self.put("docs/new.txt", "LEASE")
         line = json.loads((HOOKS / "hooks.json").read_text("utf-8"))["hooks"]["SessionStart"][0]["hooks"][0]["command"]
         starter = [sys.executable, "-c", "import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:]).returncode)"]
@@ -510,12 +510,12 @@ class SlowUpdate(Case):
         for name, shell in shells().items():
             with self.subTest(name):
                 self.put("docs/new.txt", f"LEASE {name}")
-                before = (self.root / "docs/.archiver/state.json.gz").read_bytes()
+                before = read(records.read_bytes)
                 r = subprocess.run([*starter, *shell, as_run(line, name)], input=json.dumps({"cwd": str(self.root / "docs")}).encode(), env=env, capture_output=True)
                 self.assertIn(b"still being brought up to date", r.stdout, r.stderr)
-                self.assertEqual((self.root / "docs/.archiver/state.json.gz").read_bytes(), before)  # not done yet
+                self.assertEqual(read(records.read_bytes), before)  # not done yet
                 end = time.time() + 40
-                while (self.root / "docs/.archiver/state.json.gz").read_bytes() == before or (self.root / "docs/.archiver/lock").exists():
+                while read(records.read_bytes) == before or os.path.exists(self.root / "docs/.archiver/lock"):
                     self.assertLess(time.time(), end, "the update never finished")
                     time.sleep(0.2)
                 time.sleep(1)  # Windows keeps the output files until the run has ended

@@ -385,6 +385,37 @@ class BusyFiles(Case):
         self.assertEqual((self.root / "index.md").read_bytes(), b"new")
         self.assertEqual(sorted(p.name for p in self.root.rglob("*") if p.is_file()), ["index.md"])
 
+    def refused(self, t, times):
+        """The records can't be read this many times, and Windows may then not even tell that they are there."""
+        real, left, is_file = t.pathlib.Path.read_bytes, [times], t.pathlib.Path.is_file
+
+        def read_bytes(path):
+            if path.name == "state.json.gz" and left[0]:
+                left[0] -= 1
+                raise PermissionError(13, "Permission denied")
+            return real(path)
+        for name, do in (("read_bytes", read_bytes), ("is_file", lambda path: is_file(path) and not (path.name == "state.json.gz" and left[0]))):
+            patch = unittest.mock.patch.object(t.pathlib.Path, name, do)
+            patch.start(), self.addCleanup(patch.stop)
+        t.WINDOWS, t.PAUSES = True, (0.001,) * 5
+        return left
+
+    def test_records_that_another_run_is_just_replacing_are_waited_for(self):
+        self.put("a.txt"), self.run_tool("init"), self.run_tool("describe", "a.txt", "My words")
+        t = tool()
+        left = self.refused(t, 4)
+        f = t.Folder(self.root)
+        self.assertEqual((left, f.fresh, f.state["files"]["a.txt"]["title"]), ([0], False, "My words"))
+
+    def test_records_that_nobody_can_read_are_not_taken_for_missing_ones(self):
+        self.put("a.txt"), self.run_tool("init")
+        t = tool()
+        self.refused(t, 99)
+        for writing in (False, True):
+            with self.assertRaisesRegex(SystemExit, "Can't read the records in .*: Permission denied"):
+                t.Folder(self.root, writing=writing)
+        self.assertEqual(sorted(os.listdir(self.root / ".archiver")), [".gitignore", "state.json.gz"])
+
     def test_nothing_runs_on_after_the_lock_is_gone(self):
         t = tool()
         (self.root / t.HOME).mkdir()

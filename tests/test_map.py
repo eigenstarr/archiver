@@ -160,6 +160,25 @@ class NotReadYet(Case):
             self.assertIn("Up to date", before)
             self.assertEqual(names, [f"  {i:02}.png" for i in range(34, 4, -1)] + ["  and 5 more"])
 
+    def test_describe_says_how_many_are_left_and_names_the_next_three(self):
+        self.put("letter.txt", "Dear Jo"), self.put("s/x.txt")
+        for i, name in enumerate(("a.png", "b\u202fc.jpg", "c.png", "d.doc", "e.pdf", "f.png", "g.png")):
+            self.scan(name, i)
+        self.run_tool("init")
+        self.assertEqual(self.run_tool("describe", stdin="g.png | G\nletter.txt | Letter"), 'Described 2 of 2.\n6 files are still not read. Next: "f.png", "e.pdf", "c.png"\n')  # nobody but the user can do something about d.doc
+        self.scan("s/new.png")
+        self.assertIn('\n6 files are still not read. Next: "s/new.png", "e.pdf", "c.png"\n', self.run_tool("describe", "f.png", "F"))
+        self.assertEqual([x.removesuffix(" (new)") for x in self.listed()[1][:3]], ["  s/new.png", "  e.pdf", "  d.doc"])  # the same order
+        self.assertIn('\n2 files are still not read. Next: "b\u202fc.jpg"\n', self.run_tool("describe", stdin="a.png | A\ne.pdf | E\nc.png | C\ns/new.png | N"))
+        self.assertIn("\n1 file is still not read, in an older Office format.\n", self.run_tool("describe", "b\u202fc.jpg", "B"))
+        self.assertEqual(self.run_tool("describe", "d.doc", "D"), "Described 1 of 1.\n")
+
+    def test_describe_does_not_mention_them_when_it_was_about_something_else(self):
+        self.put("letter.txt", "Dear Jo"), self.put("s/x.txt"), self.scan("a.png"), self.scan("b.png"), self.run_tool("init"), self.run_tool("describe", "b.png", "B")
+        for row in (["letter.txt", "Letter"], ["s", "Papers"], ["b.png", "B, looked at again"]):
+            self.assertEqual(self.run_tool("describe", *row), "Described 1 of 1.\n")
+        self.assertNotIn("still", self.run_tool("describe", "nothing.png", "N", ok=False))
+
     def test_a_new_one_is_marked_and_comes_first(self):
         self.put("letter.txt"), self.scan("old.png", 9), self.run_tool("init"), self.subjects("[lease](lease.txt)")
         self.scan("new.png", 1), self.put("new.txt", "Dear Jo")
@@ -1230,6 +1249,50 @@ class WhileWeRun(Case):
         self.assertEqual((p.returncode, out), (1, ""))
         self.assertIn("undone", err)
         self.assertFalse((self.root / ".archiver").exists())
+
+
+class NewsThatNobodyGot(Case):
+    """An update can be stopped before it has printed what it found. Then the next one says it: twice is better than never."""
+
+    def setUp(self):
+        super().setUp()
+        self.put("a.txt", "one"), self.put("b.txt", "two"), self.put("c.txt", "three"), self.run_tool("init"), self.run_tool("describe", "b.txt", "B")
+        self.put("new.txt", "Dear Jo"), self.put("a.txt", "changed"), (self.root / "b.txt").unlink(), self.move("c.txt", "s/c.txt")
+        self.news = "New:\n  new.txt: Dear Jo\nChanged:\n  a.txt: changed\nMoved:\n  c.txt -> s/c.txt\nGone:\n  b.txt (was: B)\n"
+
+    def update(self, print_):
+        t = tool()
+        with unittest.mock.patch.object(t, "print", print_, create=True):
+            t.cmd_update(argparse.Namespace(dir=str(self.root), paths=False, news=False, within=60))
+
+    def test_because_it_was_stopped_is_told_by_the_next_update(self):
+        def stopped(*_, **__):
+            raise SystemExit
+        with self.assertRaises(SystemExit):
+            self.update(stopped)
+        self.assertIn("[Dear Jo](new.txt)", self.index())
+        self.assertIn(self.news, self.run_tool("update"))
+        self.assertIn("Up to date", self.run_tool("update"))
+
+    def test_because_the_reader_had_gone_is_told_by_the_next_update(self):
+        read, write = os.pipe()
+        os.close(read)
+        with open(write, "wb") as gone:
+            r = subprocess.run([sys.executable, str(TOOL), "update"], cwd=self.root, stdout=gone, stderr=subprocess.PIPE, text=True)
+        if os.name == "posix":
+            self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertIn(self.news, self.run_tool("update"))
+
+    def test_because_another_run_found_it_meanwhile_is_not_taken_for_told(self):
+        said = []
+
+        def slow(*text, **_):
+            said.extend(text), (self.root / ".archiver/lock").unlink()  # as if it had been paused, and the other run took its turn
+            self.put("later.txt", "Dear Bo"), self.run_tool("update", "--paths"), said.append(self.state())
+        self.update(slow)
+        self.assertEqual(self.state(), said[1])
+        self.assertIn(self.news, said[0])
+        self.assertIn("  later.txt: Dear Bo\n", self.run_tool("update"))
 
 
 class SavedAtTheWorstMoment(Case):
