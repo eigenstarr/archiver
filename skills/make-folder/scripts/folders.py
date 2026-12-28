@@ -1250,8 +1250,19 @@ def cut(s):
     return s if len(s) <= 183 else f"{s[:80]}...{s[-100:]}"
 
 
+def seen_as(path):
+    """What a reader makes of a name: any space is a space, and what does not show is not there."""
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", bare(path)))
+
+
+def quote(s):
+    """In quotes, so that a shell takes it for one name and runs nothing in it, and a command takes no name for an option."""
+    s = "./" * s.startswith("-") + s
+    return shlex.quote(s) if {*s} & {*'"$`\\!'} else f'"{s}"'
+
+
 def shown(path):
-    return f'"{cut(clean(path))}"'
+    return quote(cut(clean(path)))
 
 
 def giveaway(e, about):
@@ -1387,7 +1398,7 @@ class Folder:
         self.away = set()  # files that are only online now
         self.arrived, self.seen = set(), {}  # and what we read of files with numbers that `blank` leaves out
         self.bodies = {}  # the indexes as we last took them over
-        self.clues, self.holding = {}, {}  # for `affected`: the words of a file, and the files that have a word
+        self.clues, self.holding, self.spread, self.kinds, self.series = {}, {}, {}, {}, {}  # for `affected`: the words of a file, the files that have a word and of how many kinds they are, the kind of a file, and the files of a kind
 
     def once(self, notice):
         self.notes.append(notice)
@@ -2220,7 +2231,9 @@ january february march april june july august september october november decembe
 JOINT = "[-‐‑–]"
 RUN = re.compile(rf"[^\W_]+(?:{JOINT}[^\W_]+)*")
 SENTENCE = re.compile(r"\n|(?<=\w{4}[.!?])\s+|(?<=;)\s")
+VERSION = re.compile(r"(?i)(?<![^\W_])(?:v\d+|draft|final|latest|revised|amend\w*|updated?)(?![^\W_])")
 REPLACES = re.compile(r"(?i)\b(?:replac|supersed|amend|instead|no longer|cancel|ersetz|remplac|reemplaz)")
+NEWS = re.compile(REPLACES.pattern + r"|\b(?:new|chang|increas|raise)")
 
 
 @functools.lru_cache(100_000)
@@ -2251,13 +2264,21 @@ def clues(text):
             found, said = meant(run)
             numbers.update(found)
             for w, capital in said:  # a word is no name only because a sentence starts with it
-                (words if not capital else names if i or len(row) > 1 and not row[1][0].islower() else either).add(w)
+                (words if not capital else names if i or len(row) > 1 and row[1][0].isupper() else either).add(w)
     return {**dict.fromkeys(either, 0.5), **numbers, **dict.fromkeys(names, 1), **dict.fromkeys(words, 0.5)}
+
+
+def kind(path, e):
+    """The same for papers that keep coming, such as statements or payslips: the folder, and the name and the first line without numbers and months."""
+    first = (e.get("head") or [e.get("title") or ""])[0]
+    about = [tuple(w for w in re.findall(r"[^\W\d_]+", s.lower()) if w not in COMMON) for s in (stem(path), first)]
+    return (parent(path), *about) if any(about) else path
 
 
 def affected(f, path, among, most=5):
     """The files in `among` that a new or changed file most likely makes untrue, the best first. A guess from the words they share, worth more the fewer files have them.
-    Only the new file is opened. Of the others we take what the records say, so that this stays quick in a large folder."""
+    Only the new file is opened. Of the others we take what the records say, so that this stays quick in a large folder.
+    A series of papers counts as one: a sender who writes every month is no less rare for that, and no more than one of them is named."""
     files = f.state["files"]
     e, near = files[path], {p for p in among if p != path and (files[p].get("head") or files[p].get("title"))}
     about = "\n".join(filter(None, [text(f.root / path, 20_000) if e.get("head") and path not in f.away else "", e.get("title"), e.get("note")]))
@@ -2266,40 +2287,94 @@ def affected(f, path, among, most=5):
     for p in near - f.clues.keys():
         title, note = files[p].get("title") or "", files[p].get("note") or ""
         called = {*clues(f"{stem(p)}\n{title}")}
-        f.clues[p] = called, called | {*clues("\n".join([*files[p].get("head", []), note]))}, {w for w, x in clues(f"{title}\n{note}").items() if x == 1}
+        f.clues[p] = called, called | {*clues("\n".join([*files[p].get("head", []), note]))}, {w for w, x in clues(f"{title}\n{note}").items() if x == 1} if title or note else set()
+        f.kinds[p] = kind(p, files[p])
+        f.series.setdefault(f.kinds[p], set()).add(p)
         for w in f.clues[p][1]:
-            f.holding.setdefault(w, set()).add(p)
+            f.holding.setdefault(w, []).append(p)
+            f.spread.pop(w, None)
     ours = {**clues(stem(path)), **clues(about)}
     replaced = {w for s in SENTENCE.split(about) if REPLACES.search(s) for w in clues(s)}
-    have = {w: found for w in ours if (found := f.holding.get(w, set()) & near)}
-    worth = {w: ours[w] * math.log((len(near) + 1) / len(found)) * (3 if w in replaced else 1) for w, found in have.items()}
-    rare = [w for w, found in have.items() if len(found) <= max(2, len(near) ** 0.5)]
+    have = {w: f.spread.get(w) or f.spread.setdefault(w, len({f.kinds[p] for p in f.holding[w]})) for w in ours.keys() & f.holding.keys()}
+    worth = {w: ours[w] * max(0, math.log((len(near) + 1) / n)) * (3 if w in replaced else 1) for w, n in have.items()}
+    rare = {w for w, n in have.items() if n <= max(2, len(near) ** 0.5)}
+    before = f.series.get(kind(path, e), set()) & near
+    if len(before) < 3 or VERSION.search(stem(path)):  # a new version is news
+        before = set()
+    else:  # one more of a series: only what most of the others don't say is news
+        start = "\n".join(e.get("head") or [e.get("title") or "", e.get("note") or ""])
+        if not NEWS.search(start) or 2 * sum(bool(NEWS.search("\n".join(files[p].get("head", [])))) for p in before) >= len(before):
+            rare &= {w for w in clues(start).keys() & have.keys() if 2 * sum(w in f.clues[p][1] for p in before) < len(before)}
     score = {}
-    for p in {p for w in rare for p in have[w] if ours[w] >= 1 or ours[w] == 0.5 and w in f.clues[p][0]}:
+    for p in {p for w in rare for p in f.holding[w] if p in near and (ours[w] >= 1 + (p in before) or ours[w] == 0.5 and w in f.clues[p][0])}:
         called, words, _ = f.clues[p]
-        score[p] = math.fsum(worth[w] * (2 if w in called else 1) for w in have.keys() & words) * (1.15 if parent(p) == parent(path) else 1)
+        score[p] = math.fsum(worth[w] * (2 if w in called else 1) for w in have.keys() & words) * (1.15 if parent(p) == parent(path) else 1) * (0.6 if len(f.series[f.kinds[p]]) > 2 else 1)
     forms = {w for w in ours if re.fullmatch(f"(?ix){TAX_FORM}", w)}
     same = {p: sum(ours[w] == 1 for w in have.keys() & f.clues[p][1]) for p in score if forms & f.clues[p][0]}
+    most_same = max(same.values(), default=0)
     for p in same:
-        if same[p] < max(same.values()) and f.clues[p][2] - ours.keys():  # the same form of somebody else
+        if same[p] < most_same and f.clues[p][2] - ours.keys():  # the same form of somebody else
             del score[p]
-    best, out = max(score.values(), default=0), {}
-    for p in sorted(score, key=lambda p: (-score[p], p)):
-        if score[p] > best * 0.2:
-            out.setdefault(files[p]["hash"], p)  # of several copies one
-    return [*out.values()][:most]
-
-
-def quoted(path):
-    """A name in a row of names, as a shell takes it."""
-    s = bare(path)
-    return shlex.quote(s) if '"' in s else f'"{s}"'
+    best, out, seen = max(score.values(), default=0), [], set()
+    for p in sorted(sorted(score, reverse=True), key=lambda p: -score[p]):  # of a series the last, if they are worth the same
+        if score[p] > best * 0.2 and not seen & {files[p]["hash"], f.kinds[p]}:  # one of several copies, and one of a series
+            seen |= {files[p]["hash"], f.kinds[p]}
+            out.append(p)
+    return out[:most]
 
 
 def may_change(f, among):
     """A way to ask for the names after `may change`. It stops looking after some seconds: these are hints, and nobody should wait long for them."""
     until = time.monotonic() + 10
-    return lambda p: ", ".join(map(quoted, affected(f, p, among))) if time.monotonic() < until else ""
+    return lambda p: ", ".join(quote(bare(q)) for q in affected(f, p, among)) if time.monotonic() < until else ""
+
+
+def reaching(root, path):
+    """The name to type in a shell, in plain signs only, so that it reaches this file and none that looks like it. None if there is no way."""
+    d, n = parent(path), name(path)
+    if n.isascii() and n.isprintable():
+        return quote(path)
+    typed, exact = [d or "./"], ""  # every second one is a pattern
+    for c in re.findall(r"[ -~]+|[^ -~]", n):
+        base = unicodedata.normalize("NFD", c)[0]
+        if len(c) > 1 or base == c and c.isprintable() and not unicodedata.combining(c) and not HIDDEN.match(c):
+            typed[-1] += c
+            exact += re.escape(c)
+        elif c.isspace() or base != c:  # not what one would type there; a shell can take the bytes of a sign one by one, therefore the star
+            base = " " if c.isspace() else base
+            typed += [f'[!"{base}"]*', ""]
+            exact += f"[^{re.escape(base)}].*"
+        else:
+            typed += ["?*", ""]
+            exact += ".+"
+    try:
+        there = os.listdir(root / d)
+    except OSError:
+        return None
+    fits = [x for x in there if re.fullmatch(exact, x, re.S) or re.fullmatch(os.fsencode(exact), os.fsencode(x), re.S)]
+    return "".join(x if i % 2 else shlex.quote(x) * bool(x) for i, x in enumerate(typed)) if fits == [n] and d == seen_as(d) else None
+
+
+def look_alikes(f, about):
+    """What to say of different files in one folder whose names nobody can tell apart, if it is `about` one of them."""
+    files, groups = f.state["files"], {}
+    keys = {(parent(p), seen_as(name(p))) for p in files if not (p.isascii() and p.isprintable()) or "  " in p}
+    for p in files if keys else ():
+        if (k := (parent(p), seen_as(name(p)))) in keys and not files[p]["hash"].startswith(("~online", "~unread")):
+            groups.setdefault(k, {}).setdefault(files[p]["hash"], []).append(p)
+    out, waiting = [], {*unread(f)} if groups else ()
+    for (d, n), same in sorted(groups.items()):
+        if len(same) > 1 and any(p in about for ps in same.values() for p in ps):
+            rows = []
+            for p in sorted(next((p for p in ps if p in about), ps[0]) for ps in same.values()):
+                with contextlib.suppress(OSError):
+                    said = "not read" if p in waiting else files[p].get("title") or "has text"
+                    rows.append(f"  {reaching(f.root, p) or 'no safe way to type it'}: {os.stat(f.root / p).st_size:,} bytes, {said}")
+            many = "Two" if len(same) == 2 else str(len(same))
+            out.append("\n".join([f"{many} different files in {bare(d) or 'the top folder'} have names that look the same: {quote(n)}. {'Neither' if len(same) == 2 else 'None'} is a copy of the other{'s' * (len(same) > 2)}, and a viewer may show you the same one for {'both' if len(same) == 2 else 'all'}.",
+                                  "Typed in a shell exactly like this, from the top folder, each name reaches the right file, also as the FILE of `folders describe FILE \"title\"`:", *rows,
+                                  "To look at one, copy it to the system's temporary folder this way and open the copy. If you can't open one for certain, leave it not read and tell the user."]))
+    return out[:3] + [f"and {len(out) - 3} more names that belong to different files"] * (len(out) > 3)
 
 
 # ---------------------------------------------------------------- reports
@@ -2378,6 +2453,7 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
     else:
         fit, lines = notes, out + advice + notes or [fine]
         lines += broken(f, sorted({*f.loose} - {(who, False, p) for who, _, p in f.dead}), paths, limit)  # not in notes: there can be many
+        lines += look_alikes(f, {*new, *changed, *waiting})
         if waiting:
             fresh = {*new}
             lines += [*no_pdf(waiting), "Not read yet (scans, photos, older Office files):", *(f"  {bare(p)}" + " (new)" * (p in fresh) for p in waiting[:limit])]
@@ -2570,7 +2646,7 @@ def places(root, known):
         for p in (full, full.parent.resolve() / full.name):  # as typed, then with links to the folder itself followed
             with contextlib.suppress(ValueError):  # another drive on Windows
                 tries.append(os.path.relpath(p, root).replace(os.sep, "/"))
-        tries.append(typed.strip("/"))
+        tries.append(typed.removeprefix("./").strip("/"))
         for i, way in enumerate(ways):
             if i == len(tables):  # most names are typed exactly, and then the others are not needed
                 tables.append({})
@@ -2647,7 +2723,7 @@ def still_unread(f, files, done):
     passed = [p for i, p in enumerate(s["next"]) if at and p not in done and (len(at) > 1 or i < at[0])]
     s["skipped"] = [p for p in [*(p for p in s["skipped"] if p not in passed), *passed] if p in files]
     s["next"] = sorted((p for p in files if os.path.splitext(p)[1].lower() not in OLD), key=lambda p: s["skipped"].index(p) if p in s["skipped"] else -1)[:3]
-    return [f"{count(len(files))} {'is' if len(files) == 1 else 'are'} still not read" + (f". Next: {', '.join(map(quoted, s['next']))}" if s["next"] else ", in an older Office format.")]
+    return [f"{count(len(files))} {'is' if len(files) == 1 else 'are'} still not read" + (f". Next: {', '.join(quote(bare(p)) for p in s['next'])}" if s["next"] else ", in an older Office format.")]
 
 
 def cmd_describe(a):
@@ -2685,12 +2761,13 @@ def cmd_describe(a):
                 f.state["typed"] = [p for p in f.state["typed"] if p != path]
         left = apart(f, f.state["news"].get("new", []))[1]  # as `update` lists them
         left = still_unread(f, left, done) if len(left) < len(before) else []
-        hint = may_change(f, f.state["files"].keys() - {*done, *f.state["news"].get("new", [])})
-        hints = [f'{quoted("/" + p)} may change: {others}' for p in fresh if (others := hint(p))]
         f.save()
     print("\n".join([f"Described {good} of {len(rows)}.", *f.failed, *(["This replaced a person's words. Put back what still holds:", *theirs] if theirs else []),
-                     *(f"Only `folders find` shows it, because {d}{INDEX} is somebody else's." for d in f.foreign if d in touched),
-                     *hints[:5], *([f"and {count(len(hints) - 5).replace(' file', ' more file')} that may change others"] if len(hints) > 5 else []), *left]))
+                     *(f"Only `folders find` shows it, because {d}{INDEX} is somebody else's." for d in f.foreign if d in touched)]), flush=True)
+    hint = may_change(f, f.state["files"].keys() - {*done, *f.state["news"].get("new", [])})  # can take seconds, so now that others can go on
+    hints = [f'{quote("/" + bare(p))} may change: {others}' for p in fresh if (others := hint(p))]
+    print(*hints[:5], *([f"and {count(len(hints) - 5).replace(' file', ' more file')} that may change others"] if len(hints) > 5 else []), *left,
+          *look_alikes(f, {*done, *(f.state["next"] if left else [])}), sep="\n", end="\n" * bool(hints or left))
     return good < len(rows) or bool(f.failed)
 
 
@@ -2881,7 +2958,7 @@ def cmd_undo(a):
     start = pathlib.Path(a.dir).resolve()
     root = next((d for d in (start, *start.parents) if (d / HOME).is_dir()), start)
     if root != start:
-        sys.exit(f'This is part of a larger setup. To undo all of it, run: folders undo "{root}"')
+        sys.exit(f'This is part of a larger setup. To undo all of it, run: folders undo {quote(root.as_posix())}')
     kept, left, stuck, busy, lost, removed, seen = [], [], [], [], [], 0, set()
     with lock(root) as mine:
         f = Folder(root, writing=mine)
