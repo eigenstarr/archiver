@@ -18,4 +18,4 @@ python3 tests
 - Report results that go against us too.
 - Keep the repository small. It holds what Archiver needs to run, its tests, and the pages people read. Plans, test data and measurements stay out. A test checks this.
 
-The [measurements](https://github.com/eigenstarr/archiver/tree/v0.3.0/benchmark) behind our numbers are kept with version 0.3.0.
+Kept with version 0.3.0: the [measurements](https://github.com/eigenstarr/archiver/tree/v0.3.0/benchmark) behind our numbers, the [design notes](https://github.com/eigenstarr/archiver/blob/v0.3.0/docs/DESIGN.md), the [roadmap](https://github.com/eigenstarr/archiver/blob/v0.3.0/docs/ROADMAP.md) and the [skill test cases](https://github.com/eigenstarr/archiver/tree/v0.3.0/evals).

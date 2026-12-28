@@ -99,27 +99,31 @@ class Plugin(Case):
 
 @unittest.skipUnless((REPO / ".git").exists() and shutil.which("git"), "needs a git checkout")
 class Repository(Case):
-    """People who find Archiver see this list first. Ask the owner before you add to it, see .claude/CLAUDE.md."""
-    TOP = {".claude", ".claude-plugin", ".github", ".gitignore", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE", "README.md", "SECURITY.md", "docs", "hooks", "scripts", "skills", "tests"}
-    DOCS = {"docs/CONVENTION.md", "docs/RESULTS.md"}
-    MOST = 4_000_000  # bytes, all files together
+    """People who find Archiver see these files first. Ask the owner before you allow more, see .claude/CLAUDE.md."""
+    BELONGS = re.compile(r"""\.gitignore | LICENSE | (README|CHANGELOG|CONTRIBUTING|SECURITY|\.claude/CLAUDE|docs/CONVENTION|docs/RESULTS)\.md
+        | \.claude-plugin/(icon\.png|marketplace\.json|plugin\.json) | \.github/(ISSUE_TEMPLATE/(bug|config|folder-that-breaks-it)|workflows/test)\.yml
+        | hooks/(hooks\.json|note\.py) | scripts/(folders|sync)\.py | skills/[a-z-]+/(SKILL\.md|scripts/folders\.py)
+        | tests/(__main__|test_\w+)\.py | docs/images/[\w-]+\.(png|gif)""", re.X)
+    MOST = 3_000_000  # bytes, without folders.py and its copies. Nearly all of it is pictures
 
     def files(self):
-        out = subprocess.run(["git", "ls-files", "-z"], cwd=REPO, capture_output=True, check=True).stdout.decode()
-        return [p for p in out.split("\0") if p and (REPO / p).is_file()]
+        """Also the files that nobody has added to git yet, so that this fails before a commit and not after it."""
+        r = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=REPO, capture_output=True)
+        if r.returncode:
+            self.skipTest(r.stderr.decode(errors="replace"))  # such as a checkout that belongs to another user
+        return sorted(p for p in set(r.stdout.decode().split("\0")) if p and (REPO / p).is_file())
 
     def test_holds_only_what_belongs_in_it(self):
         files = self.files()
-        self.assertEqual({p.split("/")[0] for p in files} - self.TOP, set())
-        self.assertEqual({p for p in files if p.startswith("docs/") and not p.startswith("docs/images/")} - self.DOCS, set())
-        self.assertLess(sum((REPO / p).stat().st_size for p in files), self.MOST)
+        self.assertEqual([p for p in files if not self.BELONGS.fullmatch(p)], [], "These files don't belong here, see .claude/CLAUDE.md")
+        self.assertLess(sum((REPO / p).stat().st_size for p in files if not p.endswith("/folders.py")), self.MOST, "Too many bytes, see .claude/CLAUDE.md")
 
     def test_every_picture_is_used_and_every_link_leads_somewhere(self):
         files = self.files()
         pages = {p: (REPO / p).read_text("utf-8") for p in files if p.endswith(".md") and not p.startswith("skills/")}
         for p in files:
             if p.startswith("docs/images/"):
-                self.assertTrue(any(p.rpartition("/")[2] in text for text in pages.values()), f"{p} is on no page")
+                self.assertTrue(any(p.rpartition("/")[2] in text for text in pages.values()), f"{p} is on no page, see .claude/CLAUDE.md")
         for page, text in pages.items():
             for link in re.findall(r"\]\(([^)#\s]+)|(?:src|srcset)=\"([^\"]+)\"", re.sub(r"(?s)```.*?```|`[^`\n]*`", "", text)):
                 link = link[0] or link[1]
