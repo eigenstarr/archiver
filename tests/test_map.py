@@ -173,6 +173,22 @@ class NotReadYet(Case):
         self.assertIn("\n1 file is still not read, in an older Office format.\n", self.run_tool("describe", "b\u202fc.jpg", "B"))
         self.assertEqual(self.run_tool("describe", "d.doc", "D"), "Described 1 of 1.\n")
 
+    def test_one_that_was_tried_and_left_out_is_named_last(self):
+        """Such as one whose name can't be opened. Named first each time, it would cost another try each time."""
+        self.put("letter.txt")
+        for i, name in enumerate("abcdefgh"):
+            self.scan(f"{name}.png", -i)
+        self.run_tool("init")
+
+        def after(*names):
+            return re.findall(r'"(\w)\.png"', self.run_tool("describe", stdin="".join(f"{n}.png | {n}\n" for n in names)))
+        self.assertEqual(after("b"), ["a", "c", "d"])
+        self.assertEqual(after("c", "d"), ["e", "f", "g"])  # a was the first of the last three
+        self.assertEqual(after("e"), ["f", "g", "h"])  # one at a time: f and g can still come
+        self.assertEqual(after("f", "g"), ["a", "h"])
+        self.assertEqual(after("h"), ["a"])
+        self.assertEqual(self.state()["skipped"], ["a.png"])
+
     def test_describe_does_not_mention_them_when_it_was_about_something_else(self):
         self.put("letter.txt", "Dear Jo"), self.put("s/x.txt"), self.scan("a.png"), self.scan("b.png"), self.run_tool("init"), self.run_tool("describe", "b.png", "B")
         for row in (["letter.txt", "Letter"], ["s", "Papers"], ["b.png", "B, looked at again"]):
@@ -329,6 +345,133 @@ class NotReadYet(Case):
                 self.assertEqual(out.getvalue(), "Up to date: 3 files in 1 folder.\n" + want)
         self.assertEqual(read, [])
         self.assertEqual(len(self.listed()[1]), 3)
+
+
+class WhatANewFileMayChange(Case):
+    """A W-2 that arrives makes the note "W-2 missing" untrue. The script can't tell, but it can name the notes to look at."""
+    LETTER = "Marlow Lettings\nTo: Jo Birch\nFrom 1 March the rent of Unit 7, Quarry Lane is 900 a month.\n"
+
+    def papers(self):
+        """A described contract that a letter can change, and files that have nothing to do with it."""
+        self.put("House/lease.txt", "Tenancy agreement\nLandlord: Marlow Lettings\nTenant: Jo Birch\nUnit 7, Quarry Lane"), self.put("House/plan.txt", "To do\nPaint Unit 7 on Quarry Lane in spring\n")
+        self.put("Garden/seeds.txt", "Carrots and peas\nSow in rows"), self.put("Music/choir.txt", "Rehearsal every week\nBring the green folder"), self.put("Car/tyres.txt", "Winter tyres are at the garage\n")
+        self.run_tool("init"), self.run_tool("describe", stdin="House/lease.txt | Lease of Unit 7, Quarry Lane | Marlow Lettings and Jo Birch\nGarden/seeds.txt | Seeds for spring\n")
+
+    def scan(self, name):
+        self.put(name, "\0scan " + name)
+
+    def changes(self, out):
+        """{file: what it may change}, from what a command printed."""
+        found = {}
+        for before, line in zip(["", *out.splitlines()], out.splitlines()):
+            who, sign, rest = line.partition("may change: ")
+            if sign:
+                found[json.loads(who) if who.strip() else before.strip().partition(": ")[0]] = re.findall(r'"([^"]*)"', rest)
+        return found
+
+    def test_stands_under_its_line_in_update_and_check(self):
+        self.papers(), self.put("Post/letter.txt", self.LETTER)
+        for command in ("check", "update"):
+            self.assertIn('New:\n  Post/letter.txt: Marlow Lettings; To: Jo Birch; From 1 March the rent of Unit 7, Quarry Lane is 900 a...\n    may change: "House/lease.txt", "House/plan.txt"\n', self.run_tool(command))
+        self.assertNotIn("may change", self.run_tool("update"))
+
+    def test_also_for_one_that_was_edited(self):
+        self.papers(), self.put("Post/letter.txt", "Nothing yet"), self.run_tool("update"), self.put("Post/letter.txt", self.LETTER)
+        self.assertEqual(self.changes(self.run_tool("update")), {"Post/letter.txt": ["House/lease.txt", "House/plan.txt"]})
+
+    def test_nothing_is_named_when_only_ordinary_words_are_the_same(self):
+        self.papers(), self.put("Post/invitation.txt", "Dear all,\nPlease bring your own cup every week. Winter is over.\nThe date is 3 March 2026.\n")
+        self.put("Post/2026.txt", "In 2026, in rows")
+        self.assertNotIn("may change", self.run_tool("update"))
+
+    def test_the_notes_say_nothing_about_it(self):
+        self.papers(), self.put("Post/letter.txt", self.LETTER)
+        self.assertNotIn("may change", self.message())
+        self.put("Post/letter 2.txt", self.LETTER + "Again")
+        self.assertNotIn("may change", self.note())
+
+    def test_never_the_file_itself_or_a_copy_of_it_and_a_copied_one_only_once(self):
+        self.papers(), shutil.copy(self.root / "House/lease.txt", self.root / "lease (1).txt")
+        self.assertNotIn("may change", self.run_tool("update"))
+        self.put("Post/letter.txt", self.LETTER), self.put("House/letter again.txt", self.LETTER)
+        found = self.changes(self.run_tool("update"))
+        self.assertEqual(sorted(found), ["House/letter again.txt", "Post/letter.txt"])
+        for names in found.values():
+            self.assertEqual([n for n in names if "le" in n], ["House/lease.txt"])  # not the letters, and not lease (1).txt
+
+    def test_no_more_than_five(self):
+        for i in range(6):
+            self.put(f"House/{i}.txt", f"Marlow Lettings, visit {i}")
+        for i in range(30):
+            self.put(f"Garden/{i}.txt", f"bed {i} was watered")
+        self.run_tool("init"), self.put("letter.txt", self.LETTER)
+        self.assertEqual(len(self.changes(self.run_tool("update"))["letter.txt"]), 5)
+
+    def test_a_scan_has_no_such_line_before_it_is_described(self):
+        name = "Post/Quarry Lane Marlow Lettings.png"
+        self.papers(), self.scan(name)
+        self.assertNotIn("may change", self.run_tool("update"))
+        self.put(name, "\0another scan")
+        self.assertRegex(self.run_tool("check"), "Changed:\n.*png, not read\n(?!    may)")
+
+    def test_nor_is_a_scan_that_nobody_described_named(self):
+        self.scan("House/Marlow Lettings Quarry Lane.png"), self.papers(), self.put("Post/letter.txt", self.LETTER)
+        self.assertNotIn("png", "".join(self.changes(self.run_tool("update"))["Post/letter.txt"]))
+
+    def test_a_form_names_that_of_the_same_person(self):
+        self.papers(), self.scan("Taxes/a.png"), self.scan("Taxes/b.png"), self.run_tool("update")
+        self.run_tool("describe", stdin="Taxes/a.png | W-2 2025, Jo Birch, Alder LLC\nTaxes/b.png | W-2 2025, Kim Sorrel, Alder LLC\n")
+        self.put("Post/corrected.txt", "Form W-2c, corrected wage statement 2025\nEmployer: Alder LLC\nEmployee: Jo Birch\n")
+        names = self.changes(self.run_tool("update"))["Post/corrected.txt"]
+        self.assertEqual(names[0], "Taxes/a.png")
+        self.assertNotIn("Taxes/b.png", names)
+
+    def taxes(self):
+        self.papers(), self.put("Taxes/notes.txt", "Notes for the accountant, tax year 2025\nStill missing: the W-2 of Jo Birch from Alder LLC.\n"), self.put("Taxes/checklist.txt", "Tax checklist 2025\n[ ] W-2 Jo\n[ ] Medical bills\n")
+        self.scan("Post/scan.png"), self.scan("Post/other.png"), self.run_tool("update")
+
+    def test_describe_says_it_of_a_scan(self):
+        self.taxes()
+        self.assertEqual(self.run_tool("describe", "Post/scan.png", "W-2 2025, Jo Birch, Alder LLC"),
+                         'Described 1 of 1.\n"/Post/scan.png" may change: "Taxes/notes.txt", "Taxes/checklist.txt"\n1 file is still not read. Next: "Post/other.png"\n')
+        self.assertEqual(self.run_tool("describe", "Post/scan.png", "W-2 2025, Jo Birch, Alder LLC", "looked at again"), "Described 1 of 1.\n")
+
+    def test_describe_leaves_out_what_was_corrected_in_the_same_call(self):
+        self.taxes()
+        out = self.run_tool("describe", stdin="Post/scan.png | W-2 2025, Jo Birch, Alder LLC\nTaxes/notes.txt | Notes for the accountant 2025 | The W-2 is /Post/scan.png\n")
+        self.assertEqual(self.changes(out)["/Post/scan.png"][0], "Taxes/checklist.txt")
+        self.assertNotIn("Taxes/notes.txt", out)
+
+    def test_describe_says_it_of_a_new_file_that_update_has_not_listed(self):
+        """A note with a message names it, and an agent may describe it right away."""
+        self.papers(), self.put("Post/letter.txt", self.LETTER), self.message()
+        self.assertEqual(self.changes(self.run_tool("describe", "Post/letter.txt", "Rent from March")), {"/Post/letter.txt": ["House/lease.txt", "House/plan.txt"]})
+        self.put("House/call.md", "---\ntitle: Call with Marlow Lettings\ndescription: Quarry Lane\n---\n")  # made by the agent, who knows what it is about
+        self.assertEqual(self.run_tool("describe", "House/call.md"), "Described 1 of 1.\n")
+
+    def test_describe_stays_short(self):
+        self.taxes()
+        for i in range(8):
+            self.scan(f"{i}.png")
+        out = self.run_tool("describe", stdin="".join(f"{i}.png | W-2 2025, Jo Birch, Alder LLC, page {i}\n" for i in range(8)))
+        self.assertEqual(len(self.changes(out)), 5)
+        self.assertIn("\nand 3 more files that may change others\n", out)
+
+    @posix
+    def test_a_name_with_a_quote_can_still_be_told_from_the_next(self):
+        self.papers(), self.move("House/lease.txt", 'House/lease", "old.txt'), self.run_tool("update"), self.put("Post/letter.txt", self.LETTER)
+        self.assertIn("""may change: 'House/lease", "old.txt', "House/plan.txt"\n""", self.run_tool("update"))
+
+    def test_records_with_it_are_read_by_earlier_versions_and_the_other_way_round(self):
+        self.taxes(), self.run_tool("describe", "Post/scan.png", "W-2 2025, Jo Birch, Alder LLC")
+        state = self.state()
+        self.assertLessEqual({"files", "folders", "indexes", "gone", "news", "told", "skipped"}, {*state})
+        for odd in (7, [7]):
+            (self.root / ".archiver/state.json.gz").write_bytes(gzip.compress(json.dumps({**state, "skipped": odd}).encode()))
+            self.assertIn("damaged", self.run_tool("update"))
+        del state["skipped"], state["next"]
+        (self.root / ".archiver/state.json.gz").write_bytes(gzip.compress(json.dumps(state).encode()))
+        self.assertNotIn("damaged", self.run_tool("update"))
 
 
 class PdfsWithoutPdftotext(Case):
