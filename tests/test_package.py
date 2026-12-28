@@ -103,8 +103,10 @@ class Repository(Case):
     BELONGS = re.compile(r"""\.gitignore | LICENSE | (README|CHANGELOG|CONTRIBUTING|SECURITY|\.claude/CLAUDE|docs/CONVENTION|docs/RESULTS)\.md
         | \.claude-plugin/(icon\.png|marketplace\.json|plugin\.json) | \.github/(ISSUE_TEMPLATE/(bug|config|folder-that-breaks-it)|workflows/test)\.yml
         | hooks/(hooks\.json|note\.py) | scripts/(folders|sync)\.py | skills/[a-z-]+/(SKILL\.md|scripts/folders\.py)
-        | tests/(__main__|test_\w+)\.py | docs/images/[\w-]+\.(png|gif)""", re.X)
-    MOST = 3_000_000  # bytes, without folders.py and its copies. Nearly all of it is pictures
+        | tests/(__main__|test_\w+)\.py | docs/images/[\w-]+\.(png|gif)
+        | benchmark/results/((round-[123]|unseen-questions|after-safety-fixes)(-smaller-model)?\.jsonl
+            | two-folders/((company|household)-((larger|smaller)\.jsonl|build\.json)|overruled\.json))""", re.X)
+    MOST = 4_320_000  # bytes, without folders.py and its copies. Nearly all of it is pictures and test runs
 
     def files(self):
         """Also the files that nobody has added to git yet, so that this fails before a commit and not after it."""

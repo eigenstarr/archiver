@@ -72,7 +72,7 @@ We asked fresh Claude Code sessions ten questions about each of two invented fol
 - **It pays off with the larger model.** Mapping about 200 files cost $0.44. You earn that and one refresh back after 14 to 26 questions, but with the smaller model only after hundreds.
 - **A mistake in the map spreads.** Claude once described a new date as not agreed, though it was, and four of the six answers given with that map were wrong. Check the lines that matter to you, and correct them in the file.
 
-We made the folders and the questions ourselves, so your numbers will differ. The [results page](docs/RESULTS.md) has every number, a comparison with another tool, and what else went badly.
+We made the folders and the questions ourselves, so your numbers will differ. The [results page](docs/RESULTS.md) has every number, a comparison with another tool, and what else went badly. Every run behind the numbers above is [in the repository](benchmark/results/two-folders).
 
 ## What it can read
 

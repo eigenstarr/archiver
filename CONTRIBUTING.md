@@ -16,6 +16,6 @@ python3 tests
 - Every fix starts with a test that fails without it.
 - Skills stay short. Their text costs tokens in every session.
 - Report results that go against us too.
-- Keep the repository small. It holds what Archiver needs to run, its tests, and the pages people read. Plans, test data and measurements stay out. A test checks this.
+- Keep the repository small. It holds what Archiver needs to run, its tests, the pages people read, and the runs behind our numbers. Plans, test folders and benchmark code stay out. A test checks this.
 
-Kept with version 0.3.0: the [measurements](https://github.com/eigenstarr/archiver/tree/v0.3.0/benchmark) behind our numbers, the [design notes](https://github.com/eigenstarr/archiver/blob/v0.3.0/docs/DESIGN.md), the [roadmap](https://github.com/eigenstarr/archiver/blob/v0.3.0/docs/ROADMAP.md) and the [skill test cases](https://github.com/eigenstarr/archiver/tree/v0.3.0/evals).
+The runs behind our numbers are in [`benchmark/results`](benchmark/results). Please leave them as they are. Kept with version 0.3.0: the [code and questions](https://github.com/eigenstarr/archiver/tree/v0.3.0/benchmark) that made them, the [design notes](https://github.com/eigenstarr/archiver/blob/v0.3.0/docs/DESIGN.md), the [roadmap](https://github.com/eigenstarr/archiver/blob/v0.3.0/docs/ROADMAP.md) and the [skill test cases](https://github.com/eigenstarr/archiver/tree/v0.3.0/evals).
