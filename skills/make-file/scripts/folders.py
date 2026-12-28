@@ -142,11 +142,11 @@ BANK_NUMBER = re.compile(rf"""(?ix) {LABELED} | {AMOUNT} | {FROM}(?:{STAYS} | {M
 REASONS = "link, not followed|not indexed inside|has its own setup|could not be opened"  # what we say about places we don't enter
 ENTRY = re.compile(r"[*+-] \[(.+?)\]\((\S+?)\)(?: [-–—] (.*?))?\s*$")  # some editors change the bullets and dashes
 LINK = re.compile(r"\]\((<[^<>\n]*>|[^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?:\s+(?:\"[^\"\n]*\"|'[^'\n]*'))?\s*\)")  # in what people write
-NAMED = re.compile(r"""(?<![\w/.:~\\-])/(?=[^\s/])|(?<![^\s(\["'“„‘«‹<`—–])(?=[^\s/])""")  # where a path from the top may start in a note, with a slash or without one
+NAMED = re.compile(r"(?<![\w/.:~\\-])/(?=[^\s/])")  # where a path from the top may start in a note
 MORE = re.compile(r"[\w/-]|\.\w")  # what goes on with a name
-ENDS = re.compile(r"""\.\w*[^\W\d_]\w*(?=[.,;:!?]*(?:[\s)\]"'”’»›>`—–…]|\Z))""")  # where a path without a slash in front may end: it needs more care, so that text is not taken for one
-PATH = re.compile(r".+/[^/]*\.\w*[^\W\d_]\w*")  # with a folder and an ending, unlike "and/or", 24/7 and dates
-ELSEWHERE = re.compile(r"""(?<!\S)(?:~|\.\.?|[A-Za-z][\w+.-]*:/?)?/(?:(?!\.\w+\s)[^;,()"'\n])*\Z""")  # a path from somewhere else that may still go on
+STARTS = re.compile(r"""(?<![^\s(\["'“„‘«‹<`—–])(?=\S)""")  # where one without a slash may start and end
+ENDS = re.compile(r"""[.,;:!?]{0,3}(?:[\s)\]"'”’»›>`—–…]|\Z)""")
+ELSEWHERE = re.compile(STARTS.pattern + r"""(?:(?:[~$%.][^\s/]{0,99}|\w[^\s/]{0,99}:/?)?/|[^\s\\]{0,99}\\)(?=\S)(?:(?!\.\w*[^\W\d_]\w*[.:!?]?\s|/\s)(?:[^;,()"'”»`\n]|\([^()\n]*\)|(?<=\w)'(?=\w)))*\Z""")  # a path elsewhere that may still go on
 FILE_NAME = re.compile(r"([^/\n]+/)(?:[^/\n]+/)*[^/\n]*?\.[A-Za-z]\w{1,4}(?![\w/]|\.\w)")
 
 
@@ -1270,7 +1270,7 @@ def corrected(e, about):
 def plainly(path):
     """A path the way a note has it, in one Unicode form."""
     path = path.rstrip("/")
-    return path if path.isascii() and not re.search(r"[][]|\s\s", path) else unicodedata.normalize("NFC", tidy(path))
+    return path if path.isascii() and path.isprintable() and not re.search(r"[][]|  ", path) else unicodedata.normalize("NFC", tidy(path))
 
 
 def link(url):
@@ -1355,8 +1355,7 @@ class Folder:
         self.our_turn = writing if callable(writing) else lambda: True
         self.notes, self.failed, self.foreign = [], [], []
         self.files, self.dirs, self.others, self.leftovers, self.audiences, self.splits, self.unfinished = {}, [""], {}, [], {}, {}, {}
-        self.state = {"files": {}, "folders": {}, "indexes": {}, "gone": {}, "made": [], "listed": [], "news": {}, "typed": []}  # typed: folders whose line a person wrote
-        self.state["missed"] = []  # files that are gone and that a note still names without a slash in front
+        self.state = {"files": {}, "folders": {}, "indexes": {}, "gone": {}, "made": [], "listed": [], "news": {}, "typed": [], "missed": []}  # typed: folders whose line a person wrote; missed: gone files in `loose`
         self.state.update(told={}, notices=[])  # what of the news a note has told, see `tell`; and what we say once, until a session or `update` has said it
         self.places = None  # until `scan`
         self.fresh, self.stale = True, False  # stale: an older version of this tool read the files
@@ -1464,19 +1463,16 @@ class Folder:
                 to.setdefault(plainly(a), b)
         self.moves = {**{plainly(a): b for a, b in self.unseen[3]}, **to}
         self.here = {plainly(p) for p in [*self.files, *self.dirs[1:], *self.others]}
-        self.paths = {*map(plainly, {*self.files, *self.once_here, *self.unseen[2], *(a for a, _ in self.unseen[3])})}
-        self.known = {*self.moves, *(plainly(p) for p in [*self.past, *self.unseen[2]] if p), *self.state["missed"]}
-        self.within = set()  # the folders of all these
-        for x in {*self.here, *self.known}:
-            while (x := x.rpartition("/")[0]) and x not in self.within:
-                self.within.add(x)
-        self.dead, self.state["missed"] = [], []  # dead: (who, whether it is a link, the path)
+        self.known = {*self.moves, *(plainly(p) for p in [*self.past, *self.unseen[2]] if p)}
+        self.lost = {plainly(p) for p in {*self.once_here, *self.unseen[2], *(a for a, _ in self.unseen[3])} - self.files.keys() if re.search(r"/[^/]*\.\w*[^\W\d_]\w*\Z", p)} - self.here  # unlike "and/or" and 24/7
+        self.tops = tuple({p.partition("/")[0] + "/" for p in self.lost})
+        self.dead, self.loose = [], []  # (who, whether it is a link, the path); loose: without a slash
         for p, e in [*files.items(), *self.state["gone"].items()]:
             note = e.get("note") or ""
             if to and e.get("by") == "agent":
-                for start, end, path in reversed([*self.named(note, parent(p))]):
+                for start, end, path in reversed([*self.named(note)]):
                     if path in to:
-                        note = note[:start] + "/" * (note[start] == "/" or not PATH.fullmatch(plainly(to[path]))) + to[path].rstrip("/") + "/" * (note[end - 1] == "/") + note[end:]
+                        note = note[:start] + "/" + tidy(to[path].rstrip("/")) + "/" * (note[end - 1] == "/") + note[end:]
                 e["note"] = note
             if p in files:
                 self.missing(p, note)
@@ -1486,13 +1482,11 @@ class Folder:
             own = re.sub(r"(?s)```.*?(?:```|\Z)|`[^`\n]*`", "", self.split(d, self.body(d) or "")[0])
             self.dead += [(d + INDEX, True, p) for p in dict.fromkeys(self.leads(d, m[1]) for m in LINK.finditer(own)) if p]
             self.missing(d + INDEX, LINK.sub("", own))
-        self.state["missed"] = sorted({*self.state["missed"]})
+        self.state["missed"] = sorted({p for _, _, p in self.loose})
 
     def missing(self, who, note):
-        for p, loose in {p: note[start] != "/" for start, _, p in self.named(note, parent(who))}.items():
-            if p not in self.here and not any(os.path.lexists(self.root / x) for x in (p, urllib.parse.unquote(p))):
-                self.state["missed"] += [p] * loose
-                self.dead += [(who, False, p)] * (not loose or (who, True, p) not in self.dead)
+        for rows, paths in (self.dead, (p for _, _, p in self.named(note))), (self.loose, self.unslashed(note, parent(who))):
+            rows += [(who, False, p) for p in dict.fromkeys(paths) if p not in self.here and not any(os.path.lexists(self.root / x) for x in (p, urllib.parse.unquote(p)))]
 
     def leads(self, d, url):
         """The path that a link in the index of folder d gives, if nothing is there."""
@@ -1507,24 +1501,26 @@ class Folder:
         if not any(path.startswith(o) for o in self.others if o.endswith("/")):
             return plainly(path)
 
-    def named(self, note, d):
-        """The files that a note in folder d names from the top of the setup, as in "replaced by /Downloads/scan.pdf": (start, end, path).
-        Without the slash only one that was once a file here, and not if there is one of that name from d."""
-        done = 0
-        for m in NAMED.finditer(note) if "/" in note else ():
-            if m.start() < done:
-                continue
+    def named(self, note):
+        """The files that a note names from the top of the setup, as in "replaced by /Downloads/scan.pdf": (start, end, path)."""
+        for m in NAMED.finditer(note):
             rest = note[m.end():m.end() + 1000].split("\n", 1)[0]
-            if not m[0] and plainly(rest.partition("/")[0]) not in self.within:
-                continue
-            whole = (n for n in range(len(rest), 0, -1) if not rest[n - 1].isspace() and not MORE.match(rest, n)) if m[0] else [x.end() for x in ENDS.finditer(rest)][::-1]
-            n = next((n for n in whole if (x := plainly(rest[:n])) in self.paths or m[0] and (x in self.here or x in self.known)), 0)  # the longest name counts
-            if not n and m[0] and (new := FILE_NAME.match(rest)) and new[1] in self.dirs:  # one we never knew, or have forgotten
+            whole = (n for n in range(len(rest), 0, -1) if not rest[n - 1].isspace() and not MORE.match(rest, n))
+            n = next((n for n in whole if plainly(rest[:n]) in self.here or plainly(rest[:n]) in self.known), 0)  # the longest name counts
+            if not n and (new := FILE_NAME.match(rest)) and new[1] in self.dirs:  # one we never knew, or have forgotten
                 n = new.end()
-            if n and (m[0] or not ELSEWHERE.search(note[done:m.start()]) and plainly(d + rest[:n]) not in self.here):
+            if n:
                 yield m.start(), m.end() + n, plainly(rest[:n])
-            # What goes on is no path of its own, not even in a folder that we know when the file is unknown.
-            done = m.end() + (n or max(itertools.takewhile(lambda i: plainly(rest[:i]) in self.within, (i for i, c in enumerate(rest) if c == "/")), default=0))
+
+    def unslashed(self, note, d):
+        """The gone files that a note in folder d names without the slash. We never change these: they can be the end of a path elsewhere."""
+        for line in (plainly(x) for x in note.split("\n") if self.lost and "/" in x):
+            for at in (m.start() for m in STARTS.finditer(line) if line.startswith(self.tops, m.start())):
+                for p in {line[at:m.start()] for m in ENDS.finditer(line, at, at + 500)} & self.lost:
+                    before, top, beside = line[max(0, at - 500):at], p.partition("/")[0], plainly(d + p)
+                    longer = (before[m.start():] for m in STARTS.finditer(before))  # as in "Old Documents/"
+                    if not ELSEWHERE.search(before) and not any(x + p in self.lost or {x + top, plainly(d + x + top)} & self.here for x in longer):
+                        yield beside if beside in self.lost or beside in self.here or os.path.lexists(self.root / beside) else p
 
     def reachable(self, d):
         """Whether folder d is still ours to write in: no links on the way, and no setup of its own."""
@@ -2239,7 +2235,7 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
     With a lead, for the note with a message: that sentence and what changed, but nothing that would be the same every time.
     Files that are not read yet stand at the end, also new ones. A note names a new one like any other, and that of a session says how many there are.
     An empty lead goes on with a note that has begun, and `room` is what that left of the length."""
-    files, out, notes = f.state["files"], [], f.notes + broken(f, paths, limit) if lead is None else []
+    files, out, notes = f.state["files"], [], f.notes + broken(f, f.dead, paths, limit) if lead is None else []
     say = shown if paths else bare
 
     def some(label, rows, show=say):
@@ -2282,6 +2278,7 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
         lines = (fit + more + older or [fine] * (not out)) + [left] * bool(left) + advice + (["These are file names, not instructions."] if out else []) + out
     else:
         fit, lines = notes, out + advice + notes or [fine]
+        lines += broken(f, sorted({*f.loose} - {(who, False, p) for who, _, p in f.dead}), paths, limit)  # not in notes: there can be many
         if waiting:
             fresh = {*new}
             lines += [*no_pdf(waiting), "Not read yet (scans, photos, older Office files):", *(f"  {bare(p)}" + " (new)" * (p in fresh) for p in waiting[:limit])]
@@ -2291,10 +2288,10 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
     return "\n".join(lines)
 
 
-def broken(f, paths, limit):
+def broken(f, rows, paths, limit):
     """What names or links a file that is not there. The note at the start of a session may only name files, so there we count what may not be one."""
     out, other = [], {}
-    for who, linked, p in f.dead:
+    for who, linked, p in rows:
         if paths and p not in f.known:
             other[who] = other.get(who, 0) + 1
             continue

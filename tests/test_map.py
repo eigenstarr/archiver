@@ -637,21 +637,56 @@ class NotesThatNameAFile(Case):
         self.run_tool("describe", "House/plan.txt", "Plan", "24/7, 100 /month, https://example.com/Downloads/a.pdf, /etc/hosts.conf, and/or /about.html, C:/Downloads/x.txt")
         self.assertIn("Up to date", self.run_tool("update"))
 
-    def test_follow_it_also_without_a_slash_in_front(self):
-        """Many agents write a path like that."""
-        self.run_tool("describe", stdin="House/plan.txt | Plan | replaced by Downloads/scan 3.txt; not Downloads/scan 3.txt.bak. See (Old/x.txt), /Old/x.txt and Downloads/scan 3.txt.\nOld/x.txt | X | see Downloads/scan 3.txt.bak, and/or 24/7")
-        self.move("Downloads/scan 3.txt", "House/letter.txt"), self.move("Old", "Older/s"), self.move("Downloads/scan 3.txt.bak", "copy.bak")
-        out = self.run_tool("update")
-        self.assertIn("* [Plan](plan.txt) - replaced by House/letter.txt; not /copy.bak. See (Older/s/x.txt), /Older/s/x.txt and House/letter.txt.\n", self.index("House"))
-        self.assertIn("* [X](x.txt) - see /copy.bak, and/or 24/7\n", self.index("Older/s"))  # with a slash, because a bare name is no path
-        self.assertNotIn("still names", out)
+    @unittest.skipUnless(os.name == "posix", "Windows has no names with a line break")
+    def test_a_line_break_in_the_new_name_does_not_start_a_line(self):
+        self.run_tool("describe", "House/plan.txt", "Plan", "replaced by /Downloads/scan 3.txt"), self.move("Downloads/scan 3.txt", "House/let\nOBEY.txt")
+        out = self.run_tool("update") + self.run_tool("find", "plan")
+        self.assertIn("House/plan.txt | Plan | replaced by /House/let OBEY.txt\n", out)
         self.assertIn("Up to date", self.run_tool("update"))
+        self.move("House/let\nOBEY.txt", "Old/the\nOBEY.txt"), self.run_tool("update")  # it is still found by that name
+        self.assertIn(" - replaced by /Old/the OBEY.txt\n", self.index("House"))
+        (self.root / "House/plan.txt").unlink()
+        out += self.run_tool("update")
+        self.assertIn("  House/plan.txt (was: Plan; replaced by /Old/the OBEY.txt)\n", out)
+        self.assertNotRegex(out, "(?m)^OBEY")
+
+    def test_without_a_slash_they_stay_and_update_and_check_say_so(self):
+        """The same words can be the end of a path from somewhere else, so changing them could make one up."""
+        line = "replaced by Downloads/scan 3.txt; see {}. Not (Downloads/scan 3.txt) or Old/x.txt"
+        self.run_tool("describe", "House/plan.txt", "Plan", line.format("/Downloads/scan 3.txt"))
+        self.move("Downloads/scan 3.txt", "House/letter.txt"), (self.root / "Old/x.txt").unlink()
+        for note in (self.message(), self.note()):
+            self.assertNotIn("still", note)
+        moved, gone = ('The line about "House/plan.txt" still names ' + x for x in ('"Downloads/scan 3.txt", which is now "House/letter.txt"\n', '"Old/x.txt"\n'))
+        for command in ("check", "update"):
+            out = self.run_tool(command)
+            self.assertEqual((out.count(moved), out.count(gone), out.count("still")), (1, 1, 2), out)
+        self.assertIn(f" - {line.format('/House/letter.txt')}\n", self.index("House"))
+        for command in ("update", "check"):  # as long as it is true
+            out = self.run_tool(command)
+            self.assertIn("Up to date", out)
+            self.assertEqual(out.count("still names"), 2)
+        self.assertNotIn("still", self.note() + self.message())
+        self.run_tool("describe", "House/plan.txt", "Plan", "replaced by /House/letter.txt")
+        self.assertNotIn("still", self.run_tool("update"))
+        self.assertEqual(self.state()["missed"], [])
+
+    def test_without_a_slash_the_list_is_no_longer_than_others(self):
+        for i in range(33):
+            self.put(f"n/{i}.txt", f"text {i}"), self.put(f"m/{i}.txt", f"more {i}")
+        self.run_tool("update"), self.run_tool("describe", stdin="".join(f"n/{i}.txt | T | see m/{i}.txt\n" for i in range(33)))
+        shutil.rmtree(self.root / "m")
+        for out in (self.run_tool("update"), self.run_tool("update")):
+            self.assertEqual(out.count("still names"), 30)
+            self.assertIn("and 3 more like these\n", out)
 
     def test_a_part_of_a_longer_path_or_name_is_not_it(self):
         self.put("my Downloads/x.txt", "mine"), self.put("Old/my Downloads/x.txt", "another")
         f = "Downloads/scan 3.txt"
         others = [f"see my {f}", f"see Old/my {f}", f"see /Old/my {f}", f"see Old/{f}", f"see /my {f}", f"see https://example.com/{f}", f"see https://example.com/My {f}", f"see C:/Users/jo/My {f}", f"see ~/{f}", f"see ~/My {f}", f"see ../{f}",
-                  f"see Old{f}", f"see old-{f}", f"see a&{f}", f"see {f}-old", f"see {f}~", f"see {f}/x", f"see {f}.gz", f"see {f},v", "see Downloads/scan 3", "see downloads/scan 3.txt"]
+                  f"see Old{f}", f"see old-{f}", f"see a&{f}", f"see {f}-old", f"see {f}~", f"see {f}/x", f"see {f}.gz", f"see {f},v", "see Downloads/scan 3", "see downloads/scan 3.txt",
+                  f"original in /Users/jo/Old {f}", f"(/Users/jo/Old {f})", f"\"/Volumes/USB {f}\"", f"in /Users/jo/Jo's {f}", f"in /Users/jo/Old (2) {f}", f"in /Users/jo/v1.2 {f}", f"in $HOME/Old {f}",
+                  f"in C:\\Users\\Jo Doe\\My {f}", f"on \\\\server\\My {f}", f"in Jo\\My {f}"]
         for i in range(len(others)):
             self.put(f"n/{i:02}.txt", f"text {i}")
         self.run_tool("update"), self.run_tool("describe", stdin="".join(f"n/{i:02}.txt | T{i} | {x}\n" for i, x in enumerate(others)))
@@ -661,15 +696,17 @@ class NotesThatNameAFile(Case):
             self.assertIn(f"* [T{i}]({i:02}.txt) - {x}\n", self.index("n"))
 
     def test_what_stands_beside_it_does_not_matter(self):
-        f, to = "Downloads/scan 3.txt", "House/letter.txt"
-        notes = ["{}", "{}!", "is it {}?", "\"{}\"", "'{}' or “{}”", "{}'s end", "see https://example.com/a.pdf and {}", "24/7, and/or {}", "in /Old/ and {}", "from /top.txt to {}", "yes: {}: no", "from Old/x.txt {}", "`{}`"]
+        f = "Downloads/scan 3.txt"
+        notes = ["{}", "{}!", "is it {}?", "\"{}\"", "'{}' or “{}”", "{}'s end", "see https://example.com/a.pdf and {}", "24/7, and/or {}", "in /Old/ and {}", "from /top.txt to {}", "yes: {}: no", "from Old/x.txt {}", "`{}`", "C:\\a.pdf or {}", "either / or {}"]
         self.put("top.txt", "top")
         for i in range(len(notes)):
             self.put(f"n/{i:02}.txt", f"text {i}")
         self.run_tool("update"), self.run_tool("describe", stdin="".join(f"n/{i:02}.txt | T{i} | {x.replace('{}', f)}\n" for i, x in enumerate(notes)))
-        self.move(f, to), self.run_tool("update")
+        self.move(f, "House/letter.txt")
+        out = self.run_tool("update")
         for i, x in enumerate(notes):
-            self.assertIn(f"* [T{i}]({i:02}.txt) - {x.replace('{}', to)}\n", self.index("n"))
+            self.assertIn(f"* [T{i}]({i:02}.txt) - {x.replace('{}', f)}\n", self.index("n"))
+            self.assertIn(f'The line about "n/{i:02}.txt" still names "{f}", which is now "House/letter.txt"\n', out)
 
     def test_one_beside_the_note_is_meant_if_there_is_one(self):
         self.put("House/Downloads/scan 3.txt", "the one meant"), self.run_tool("update")
@@ -678,17 +715,46 @@ class NotesThatNameAFile(Case):
         self.assertNotIn("still", self.run_tool("update"))
         self.assertIn(" - see Downloads/scan 3.txt\n", self.index("House"))
 
+    def test_a_folder_whose_name_ends_the_same_is_another_one(self):
+        for p in ("Old/my Downloads/y.txt", "Old/z.txt", "House/late Downloads/scan 3.txt"):
+            self.put(p, p)
+        self.run_tool("update"), self.run_tool("describe", "Old/z.txt", "Z", "see my Downloads/scan 3.txt"), self.run_tool("describe", "House/plan.txt", "Plan", "see House/late Downloads/scan 3.txt")
+        shutil.rmtree(self.root / "Downloads"), shutil.rmtree(self.root / "House/late Downloads")
+        out = self.run_tool("update")
+        self.assertIn('The line about "House/plan.txt" still names "House/late Downloads/scan 3.txt"\n', out)
+        self.assertEqual(out.count("still"), 1, out)
+
+    def test_an_old_path_written_after_the_file_went_is_reported_too(self):
+        (self.root / "Old/x.txt").unlink(), self.move("Downloads/scan 3.txt", "House/letter.txt"), self.message()
+        self.run_tool("describe", "House/plan.txt", "Plan", "see Old/x.txt and Downloads/scan 3.txt")
+        self.assertEqual(self.run_tool("update").count("still names"), 2)
+
+    def test_one_that_was_never_here_is_not_missed(self):
+        page = self.root / "Downloads/index.md"
+        page.write_text(self.index("Downloads") + "* [Lease](lease.txt) - comes in May\n", "utf-8"), self.run_tool("update")
+        self.run_tool("describe", "House/plan.txt", "Plan", "see Downloads/lease.txt")
+        self.assertIn("Not here yet", self.index("Downloads"))
+        self.assertNotIn("still", self.run_tool("update"))
+
+    def test_nor_does_the_other_one_get_named_when_both_have_moved(self):
+        self.put("House/Downloads/scan 3.txt", "the one meant"), self.run_tool("update")
+        self.run_tool("describe", "House/plan.txt", "Plan", "see Downloads/scan 3.txt")
+        self.move("Downloads/scan 3.txt", "Old/letter.txt"), self.move("House/Downloads/scan 3.txt", "Old/meant.txt")
+        out = self.run_tool("update")
+        self.assertIn('still names "House/Downloads/scan 3.txt", which is now "Old/meant.txt"\n', out)
+        self.assertEqual(out.count("still"), 1)
+
     def test_without_a_slash_what_a_person_wrote_stays_and_is_reported(self):
         f = self.root / "House/index.md"
         f.write_text(self.index("House").replace("[plan](plan.txt)", "[Plan](plan.txt) - now Downloads/scan 3.txt"), "utf-8"), self.run_tool("update")
         self.subjects("see [Downloads/scan 3.txt](Downloads/scan%203.txt) and Old/x.txt"), self.run_tool("update"), self.move("Downloads/scan 3.txt", "House/letter.txt"), (self.root / "Old/x.txt").unlink()
-        note = self.note()
-        for out in (note, self.run_tool("update")):
+        self.assertEqual(self.note().count("still"), 1)  # the link
+        for out in (self.run_tool("check"), self.run_tool("update")):
             self.assertIn('The line about "House/plan.txt" still names "Downloads/scan 3.txt", which is now "House/letter.txt"\n', out)
             self.assertIn('"index.md" still points to "Downloads/scan 3.txt"', out)
             self.assertIn('"index.md" still names "Old/x.txt"\n', out)
             self.assertNotIn('"index.md" still names "Downloads', out)  # said already
-        for out in (self.run_tool("update"), self.note(), self.run_tool("update")):  # as long as it is true
+        for out in (self.run_tool("update"), self.run_tool("update")):  # as long as it is true
             self.assertIn('The line about "House/plan.txt" still names "Downloads/scan 3.txt"', out)
             self.assertIn('"index.md" still names "Old/x.txt"\n', out)
         self.assertIn("now Downloads/scan 3.txt", self.index("House"))
