@@ -1,6 +1,0 @@
-# used by corpus.py; pinned so that the generated files stay byte-identical
-lxml==6.2.1
-pillow==13.0.0
-python-docx==1.2.0
-reportlab==5.2.0
-openpyxl==3.1.5

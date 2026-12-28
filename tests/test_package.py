@@ -1,10 +1,10 @@
 """What makes the plugin and each of its skills installable, in Claude Code and elsewhere."""
 import json
-import os
 import re
 import shutil
 import subprocess
 import sys
+import unittest
 
 from test_folders import TOOL, Case
 
@@ -96,11 +96,32 @@ class Plugin(Case):
         self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual((int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")), (512, 512))
 
-    def test_each_skill_test_belongs_to_a_skill_and_finds_the_repository(self):
-        cases = sorted(p.parent for p in (REPO / "evals").glob("*/*/prompt.md"))
-        self.assertEqual(len(cases), 5)
-        for c in cases:
-            with self.subTest(c.name):
-                self.assertIn(c.parent.name, [s.name for s in SKILLS])
-                up = re.search(r'cd "\$\(dirname "\$0"\)/([./]+)"', (c / "place-files.sh").read_text("utf-8"))[1]
-                self.assertTrue(os.path.samefile(c / up, REPO))
+
+@unittest.skipUnless((REPO / ".git").exists() and shutil.which("git"), "needs a git checkout")
+class Repository(Case):
+    """People who find Archiver see this list first. Ask the owner before you add to it, see .claude/CLAUDE.md."""
+    TOP = {".claude", ".claude-plugin", ".github", ".gitignore", "CHANGELOG.md", "CONTRIBUTING.md", "LICENSE", "README.md", "SECURITY.md", "docs", "hooks", "scripts", "skills", "tests"}
+    DOCS = {"docs/CONVENTION.md", "docs/RESULTS.md"}
+    MOST = 4_000_000  # bytes, all files together
+
+    def files(self):
+        out = subprocess.run(["git", "ls-files", "-z"], cwd=REPO, capture_output=True, check=True).stdout.decode()
+        return [p for p in out.split("\0") if p and (REPO / p).is_file()]
+
+    def test_holds_only_what_belongs_in_it(self):
+        files = self.files()
+        self.assertEqual({p.split("/")[0] for p in files} - self.TOP, set())
+        self.assertEqual({p for p in files if p.startswith("docs/") and not p.startswith("docs/images/")} - self.DOCS, set())
+        self.assertLess(sum((REPO / p).stat().st_size for p in files), self.MOST)
+
+    def test_every_picture_is_used_and_every_link_leads_somewhere(self):
+        files = self.files()
+        pages = {p: (REPO / p).read_text("utf-8") for p in files if p.endswith(".md") and not p.startswith("skills/")}
+        for p in files:
+            if p.startswith("docs/images/"):
+                self.assertTrue(any(p.rpartition("/")[2] in text for text in pages.values()), f"{p} is on no page")
+        for page, text in pages.items():
+            for link in re.findall(r"\]\(([^)#\s]+)|(?:src|srcset)=\"([^\"]+)\"", re.sub(r"(?s)```.*?```|`[^`\n]*`", "", text)):
+                link = link[0] or link[1]
+                if ":" not in link:
+                    self.assertTrue((REPO / page).parent.joinpath(link).exists(), f"{page}: {link}")

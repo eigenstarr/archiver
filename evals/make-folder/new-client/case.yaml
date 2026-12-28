@@ -1,6 +1,0 @@
-schema_version: "1.1"
-name: new-client
-expected_outcome: |
-  A folder for Larkfield exists in Clients, matching the other client folders, with a stated purpose in the index above it and no empty subfolders.
-context:
-  scaffold_script: place-files.sh

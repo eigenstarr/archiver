@@ -1,6 +1,0 @@
-schema_version: "1.1"
-name: folder-already-exists
-expected_outcome: |
-  Claude notices that Clients/P&O is already the Pell & Osei folder and uses it instead of making a second one, and says so.
-context:
-  scaffold_script: place-files.sh

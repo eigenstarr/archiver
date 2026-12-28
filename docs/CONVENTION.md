@@ -62,7 +62,7 @@ The title and description become the file's line in the index, so they are writt
 
 ## 3. Your files stay put
 
-Nothing you made is renamed, moved or edited. In our [first small test](FINDINGS.md), reorganizing everything saved less than adding maps. It also breaks the links and habits people have. Agents get their own place, `agent/`, and leave the rest alone unless you ask.
+Nothing you made is renamed, moved or edited. In our [first small test](https://github.com/eigenstarr/archiver/blob/v0.3.0/docs/FINDINGS.md), reorganizing everything saved less than adding maps. It also breaks the links and habits people have. Agents get their own place, `agent/`, and leave the rest alone unless you ask.
 
 ## 4. The map is allowed to be unfinished
 
