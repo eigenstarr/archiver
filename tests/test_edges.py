@@ -429,22 +429,28 @@ class Worth(Case):
         return out.getvalue(), out.getvalue().splitlines()[-1]
 
     def test_the_answer_and_its_reason(self):
-        many, messy, papers = self.many, self.messy(), ("Tax return", "VAT return", "Payroll", "Accounts")
-        clients = {f"Client {c}/{p}.txt": f"{self.TEXT}{c}{p}" for c in range(25) for p in papers}
+        many, messy = self.many, self.messy()
+
+        def clients(n):
+            return {f"Client {c}/{p}.txt": f"{self.TEXT}{c}{p}" for c in range(n) for p in ("Tax return", "VAT return", "Payroll", "Accounts")}
+        two_revised = {"Client 1/VAT return revised.txt": "a", "Client 2/Payroll revised.txt": "b"}
+        dates = {f"{2000 + i // 5}/{i % 28 + 1:02}.{i % 12 + 1:02}.{2000 + i // 5}.txt": f"{self.TEXT}{i}" for i in range(100)}
         code = many("src/new{}.py") | many("notes/scan{}.txt")
         for want, files in (
             ("Likely.*; .*about 2.,000 tokens", messy),
+            *(("Likely.*100 of 100 papers", many("untitled {}" + end)) for end in (".markdown", ".org", ".log")),  # we read these too, so their names count
             ("Likely", messy | {".git/config": "", "package.json": "", "rename.py": ""}),  # one script makes no code project
             ("Probably not.*only 5 documents", {n + ".txt": n + self.TEXT for n in ("Lease 2025", "Energy bill March", "Passport Jo", "Car insurance", "Holiday plan")}),
             ("Probably not.*there are no documents here", {"film.mp4": "\0", "backup.zip": "PK\3\4"}),
             ("Probably not.*only about .* tokens", self.messy(text="")),
             *(("Probably not.*code project", code | {mark: ""}) for mark in (".git/config", "package.json", "pyproject.toml", "app.csproj")),
             ("Could.*70 of 100 documents .*70 scans or photos, which Claude would have to look at first", many("IMG_{}.jpg", "\0", 70) | many("scan {}.txt", self.TEXT * 3, 30)),
-            ("Could.*few papers", {f"{n[:-4]} ({y}).txt": f"{text}{y}" for n, text in clients.items() for y in (2018, 2019)}),  # a year is no number of a copy
-            ("Could.*few papers", clients | {"Client 7/VAT return revised.txt": "new"}),  # one is a version, not all 25
-            ("Could.*few papers", {n: x for n, x in clients.items() if int(n.split('/')[0][7:]) < 7} | {"Client 1/VAT return revised.txt": "a", "Client 2/Payroll revised.txt": "b"} | many("Receipt for client {}.txt", n=60)),  # nor 7
+            ("Could.*few papers", {f"{n[:-4]} ({y}).txt": f"{text}{y}" for n, text in clients(25).items() for y in (2018, 2019)}),  # a year is no number of a copy
+            ("Could.*few papers", clients(25) | {"Client 7/VAT return revised.txt": "new"}),  # one is a version, not all 25
+            ("Could.*few papers", clients(7) | two_revised | many("Receipt for client {}.txt", n=60)),  # nor 7
             ("Could.*few papers", many("Lease of flat {}.txt") | many("Camera/IMG_{}.jpg", "\0", 60) | many("Clips/C{:04}.mp4", "\0", 60)),  # cameras name files like this, and papers beside them can be tidy
-            ("Could.*few papers", {f"{2000 + i // 5}/{i % 28 + 1:02}.{i % 12 + 1:02}.{2000 + i // 5}.txt": f"{self.TEXT}{i}" for i in range(100)}),
+            ("Could.*few papers", dates),
+            ("Could.*few papers", many("message_{:05}.eml", f"Subject: a\nFrom: b@example.com\n\n{self.TEXT}")),
             ("Could.*few papers", many("digitalizacao{:04}.txt", n=50)),  # we don't know the word, so this is no reason for a clear no
             ("Probably not.*tables or other data", many("export ({}).csv", "1,2,3\n" * 100)),
             ("Could.*tables or other data", many("{:05}.json", '{"a": 1, "b": 22}' * 40)),
@@ -454,7 +460,10 @@ class Worth(Case):
         ):
             with self.subTest(want, first=next(iter(files))), tempfile.TemporaryDirectory(dir=self.root) as d:
                 self.fill(files, pathlib.Path(d).name + "/")
-                self.assertRegex(self.ask(d)[1], f"^{want}")
+                out, last = self.ask(d)
+                self.assertRegex(last, f"^{want}")
+                self.assertEqual("Not measured: code projects" in out, "code project" in want)
+                self.assertEqual("  scans or photos, which Claude would have to look at first: 70\n" in out, "70 scans" in want)
 
     def test_the_figures_are_those_of_our_tests_and_what_was_not_measured_is_named(self):
         self.fill(self.messy(40, self.TEXT * 2))
@@ -465,7 +474,7 @@ class Worth(Case):
 
     def test_a_list_with_links_already_says_what_is_where(self):
         for files, answer in ((self.many("Street {0}/Rent agreement for flat {0}.txt"), "Probably not"), (self.messy(), "Could")):
-            for name, line in {"index.md": "* [x]({1}) - signed", "README.md": "[x](<./{0}>)", "contents.html": '<li><a href="{1}#top">x</a>', "toc.md": "| [[{2}\\|x]] |"}.items():
+            for name, line in {"index.md": "* [x]({1}) - signed", "Readme.md": "[x](<./{0}>)", "contents.html": '<li><a href="{1}#top">x</a>', "toc.md": "| [[{2}\\|x]] |", "overview.md": "[[{2}|x]]"}.items():
                 with self.subTest(name), tempfile.TemporaryDirectory(dir=self.root) as d:
                     self.fill(files | {name: "\n".join(line.format(p, urllib.parse.quote(p), p[:-4]) for p in files)}, pathlib.Path(d).name + "/")
                     out, last = self.ask(d)
@@ -491,13 +500,13 @@ class Worth(Case):
 
     def test_counts_names_and_copies(self):
         for n in ("scan_0091.txt", "IMG_2034.txt", "doc7.txt", "Document (3).txt", "untitled.txt", "0091.txt", "Neues Textdokument (2).txt",  # say nothing
-                  "contract_final.txt", "contract.txt", "a/contract final (1).txt",  # versions
+                  "contract_final.txt", "contract_v2.txt", "contract.txt", "a/contract final (1).txt",  # versions
                   "2025-03-01.txt", "14.05.2019.txt", "Flat 12.txt", "final report.txt", "b/final report.txt", "b/contract.txt", "Vergleich.txt"):
             self.put(n, n)
         self.put("Flat 13.txt", "Flat 12.txt"), self.put("e1.txt", ""), self.put("e2.txt", ""), self.put("IMG_1.jpg", "\0")
         out = self.ask()[0]
         self.assertRegex(out, r"Papers with a name that says nothing: 9, such as \"")  # and the two empty ones
-        self.assertRegex(out, r"Papers that look like versions of one thing: 3, such as \"")
+        self.assertRegex(out, r"Papers that look like versions of one thing: 4, such as \"")
         self.assertIn("Exact copies of another file: 1\n", out)
 
     def everything(self):

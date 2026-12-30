@@ -2712,7 +2712,7 @@ def cmd_worth(a):
         print("\n".join([*notes, "Probably not worth it: there are no files here that a map would list."]))
         return
     where, links = guide(f, start + READ)
-    order, seen, opened, tokens, part = random.Random(0).sample(unopened, len(unopened)), {}, 0, 0, False  # the same ones each time
+    readable, order, seen, opened, tokens, part = set(), random.Random(0).sample(unopened, len(unopened)), {}, 0, 0, False  # the same ones each time
     for p in order:
         full, ext, top = f.files[p], os.path.splitext(p)[1].lower(), ""
         with contextlib.suppress(NotRun):
@@ -2720,6 +2720,7 @@ def cmd_worth(a):
         k = "text" if top else "old" if ext in OLD else "google" if ext in GOOGLE else "look" if ext in TO_LOOK_AT else "other"
         seen[k] = seen.get(k, 0) + 1
         if top:
+            readable.add(ext)  # any ending, such as .markdown or .org
             all_, _, cut_ = look(full, MOST, ext in {".eml", ".mbox"}, patience=1)  # of an email not what is attached, because that can need a temporary file
             tokens, part = tokens + len(max(all_, top, key=len).encode()) // 4, part or cut_ or not all_  # about 4 letters to a token in English, and fewer in most other alphabets
         opened += 1
@@ -2737,7 +2738,7 @@ def cmd_worth(a):
             h = digest(f.files[p], os.stat(f.files[p]))
             if not h.startswith("~"):  # this one proves nothing
                 (copies if h in twins else twins).add(p if h in twins else h)
-    papers = [p for p in f.files if os.path.splitext(p)[1].lower() in {*PLAIN, *PACKED, *OLD, *GOOGLE}]
+    papers = [p for p in f.files if os.path.splitext(p)[1].lower() in {*PLAIN, *PACKED, *OLD, *GOOGLE, *readable}]
     void = [p for p in papers if vague(p)]
     alike = versions(p for p in papers if not vague(p))
     code = [p for p in f.files if os.path.splitext(p)[1].lower() in SOURCE]

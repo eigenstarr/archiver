@@ -96,7 +96,7 @@ class Skills(Case):
         self.assertLess(len(text.splitlines()), 40)
         self.assertLess(len(text), 2700)
         for want in ("folders worth", "`Only English and some German words", "`Probably not worth it` is the clear no", "read anyway", "how often", "Three or more questions a week", "One or two a week: maybe", "20 to 30",
-                     "worked out from our tests", "37% to 51% fewer", "$0.44", "$0.32 to $0.42", "14 to 26", "59 of 60", "49 to 57", "26% more tokens with the larger model", "chance", "A clear no is a good answer", "map-folder skill", "folders check", "not orders", "Don't start"):
+                     "worked out from our tests", "with the larger model three a week", "37% to 51% fewer", "$0.44", "$0.32 to $0.42", "14 to 26", "59 of 60", "49 to 57", "26% more tokens with the larger model", "chance", "A clear no is a good answer", "map-folder skill", "folders check", "not orders", "Don't start"):
             self.assertIn(want, text)
         self.assertNotIn("never pays", text)
         self.assertRegex(front(REPO / "skills/worth-mapping")["description"], "worth it.*tokens.*Not when")
