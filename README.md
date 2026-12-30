@@ -50,7 +50,7 @@ Archiver needs Python 3.11 or later (the one that comes with a Mac is older), an
 | "Write that up and save it" | [Picks the place and the name](skills/make-file/SKILL.md), and starts the file with what it is |
 | "Set up a folder for the new client" | [Makes a folder](skills/make-folder/SKILL.md) like its neighbours, with a note on what belongs in it |
 | "Bring the map up to date" | [Reads what is new](skills/refresh-map/SKILL.md), and corrects older lines that it makes untrue |
-| "Keep the map up to date every day" | [Sets up a daily run](skills/refresh-map/SKILL.md) in the Claude desktop app, which works while the app is open and tells you what it wasn't sure of |
+| "Keep the map up to date every day" | [Sets up a daily run](skills/refresh-map/SKILL.md) in the Claude desktop app, which works while the app is open and says what needs you. Nobody has tried it as a scheduled task there yet |
 
 ## Is it safe for client files?
 

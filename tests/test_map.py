@@ -69,6 +69,17 @@ class NotLookedAtYet(Case):
         self.assertIn("Up to date", self.run_tool("update"))
         self.assertIn("Up to date", self.note())
 
+    def test_describing_alone_empties_it_and_a_stop_halfway_loses_nothing(self):
+        """The daily run works like this, without `update`."""
+        self.messy()
+        for i in range(40):
+            self.put(f"n{i:02}.txt", str(i))
+        self.run_tool("describe", stdin="a.txt | A\n" + "".join(f"n{i:02}.txt | N\n" for i in range(25)))
+        out = self.run_tool("check")
+        self.assertEqual({*re.findall(r"n\w+\.txt", out.partition("\nMoved")[0])}, {"new.txt", *(f"n{i:02}.txt" for i in range(25, 40))})
+        self.run_tool("describe", stdin="new.txt | N\n" + "".join(f"n{i:02}.txt | N\n" for i in range(25, 40)))
+        self.assertNotRegex(self.run_tool("check"), "New:|Changed:")
+
     def test_nor_does_another_command(self):
         self.messy(), self.run_tool("describe", "d.txt", "D")
         self.assertIn("New:\n  new.txt", self.run_tool("update"))
@@ -844,6 +855,21 @@ class NeedsYou(Case):
             self.assertEqual(self.listed(command), ("Up to date: 5 files in 2 folders.\n", ['  "Post/"', '  "a.txt"', '  "c.txt"']))
         self.run_tool("describe", "c.txt", "Lease", "(unconfirmed)")
         self.assertEqual(self.listed()[1], ['  "c.txt"', '  "Post/"', '  "a.txt"'])
+
+    def test_more_words_may_follow_in_the_brackets(self):
+        self.files("a.txt", "b.txt", "c.txt")
+        self.run_tool("describe", stdin="a.txt | A | (unconfirmed, page is cut)\nb.txt | B | unconfirmed\nc.txt | C (Unconfirmed: blurred)")
+        self.assertEqual(self.listed()[1], ['  "c.txt"', '  "a.txt"'])
+
+    @posix
+    def test_two_that_look_alike_are_pointed_out(self):
+        self.files("s/a b.txt", "s/a\u202fb.txt", "c.txt"), self.run_tool("describe", "c.txt", "C", "(unconfirmed)")
+        self.assertNotIn("look the same", self.run_tool("update"))
+        self.run_tool("describe", "s/a\u202fb.txt", "B", "(unconfirmed)")
+        for command in ("check", "update"):
+            before, names = self.listed(command)
+            self.assertRegex(before, r"\AUp to date.*\ns/ has two different files whose names look the same")
+            self.assertEqual(names, ['  "s/a\u202fb.txt"', '  "c.txt"'])
 
     def test_ten_at_most(self):
         self.files(*(f"{i:02}.txt" for i in range(13)))

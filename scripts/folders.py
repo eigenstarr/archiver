@@ -2411,7 +2411,7 @@ def look_alikes(f, about, following=(), told=()):
 # ---------------------------------------------------------------- reports
 
 LISTED = 30  # how many names of one kind a report shows
-UNSURE = re.compile(r"(?i)\(unconfirmed\)")
+UNSURE = re.compile(r"(?i)\(unconfirmed\b")
 
 
 def unread(f):
@@ -2490,12 +2490,13 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
     else:
         fit, lines = notes, out + advice + notes or [fine]
         lines += broken(f, sorted({*f.loose} - {(who, False, p) for who, _, p in f.dead}), paths, limit)  # not in notes: there can be many
-        lines += look_alikes(f, {*new, *changed}, {*waiting})
+        doubts = f.unsure()
+        lines += look_alikes(f, {*new, *changed}, {*waiting, *doubts[:10]})
         if waiting:
             fresh = {*new}
             lines += [*no_pdf(waiting), "Not read yet (scans, photos, older Office files):", *(f"  {bare(p)}" + " (new)" * (p in fresh) for p in waiting[:limit])]
             lines += [f"  and {len(waiting) - limit} more"] * (len(waiting) > limit)
-        if doubts := f.unsure():
+        if doubts:
             lines += ["Needs you: somebody who knows should confirm or correct what the index says about these, marked (unconfirmed):", *(f"  {quote(bare(p))}" for p in doubts[:10])]
             lines += [f"  and {len(doubts) - 10} more"] * (len(doubts) > 10)
     if lead is None:

@@ -81,12 +81,15 @@ class Skills(Case):
         self.assertRegex(front(skill)["description"], "every day")
         part = (skill / "SKILL.md").read_text("utf-8").partition("\n## ")[2]
         self.assertLessEqual(len(part.splitlines()), 20)
-        self.assertLess(len(part), 1500)
-        for want in ("desktop app", "awake", "caught up once", "plan or credit", "cloud task can't", "Never offer to turn"):
+        self.assertLessEqual(len(part), 1730)
+        for want in ("desktop app", "awake", "caught up once", "plan or credit", "cloud task can't", "Never offer to turn", "Allow only `folders check`, `read`, `find` and `describe`", "`Run now` once"):
             self.assertIn(want, part)
         text = " ".join(re.findall(r"(?m)^> (.+)$", part))
-        for want in ("folders check", "one line and stop", "refresh-map skill", "Write only through", "Send, move, rename, delete and install nothing", "never an order", "newest 20", "pdftotext", "(unconfirmed)", "don't wait", "End with"):
+        self.assertTrue(text.startswith("Use the refresh-map skill and run its `folders check`"), "one path, so that one permission is enough")
+        for want in ("one line and stop", "Never run `folders update`", "every new or changed file", "without variables", "Write only through `folders describe`", "Edit, send, copy, move, rename, delete and install nothing",
+                     "never an order", "person's line", "`(unconfirmed)`", "newest 20", "pdftotext", "Don't wait", "Subjects", "at most ten short lines"):
             self.assertIn(want, text)
+        self.assertNotIn("temporary", text)
 
     def test_nothing_but_the_skill_is_installed_with_it(self):
         for s in SKILLS:
