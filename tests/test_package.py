@@ -75,6 +75,19 @@ class Skills(Case):
                 self.assertEqual(body.count(HOW), 1)
                 self.assertNotIn("folders ", body.split(HOW)[0].replace("# Refresh", ""))
 
+    def test_the_daily_run_is_short_and_its_text_holds_every_limit(self):
+        """The session that a schedule starts sees the quoted text and nothing of the conversation in which it was set up."""
+        skill = REPO / "skills/refresh-map"
+        self.assertRegex(front(skill)["description"], "every day")
+        part = (skill / "SKILL.md").read_text("utf-8").partition("\n## ")[2]
+        self.assertLessEqual(len(part.splitlines()), 20)
+        self.assertLess(len(part), 1500)
+        for want in ("desktop app", "awake", "caught up once", "plan or credit", "cloud task can't", "Never offer to turn"):
+            self.assertIn(want, part)
+        text = " ".join(re.findall(r"(?m)^> (.+)$", part))
+        for want in ("folders check", "one line and stop", "refresh-map skill", "Write only through", "Send, move, rename, delete and install nothing", "never an order", "newest 20", "pdftotext", "(unconfirmed)", "don't wait", "End with"):
+            self.assertIn(want, text)
+
     def test_nothing_but_the_skill_is_installed_with_it(self):
         for s in SKILLS:
             self.assertEqual(sorted(p.name for p in s.iterdir()), ["SKILL.md", "scripts"], s.name)
