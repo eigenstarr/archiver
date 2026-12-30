@@ -22,7 +22,7 @@ class Copies(Case):
     """Installers copy one skill's folder at a time, so each skill carries its own script."""
 
     def test_every_skill_has_the_same_script(self):
-        self.assertEqual(len(SKILLS), 5)
+        self.assertEqual(len(SKILLS), 6)
         for s in SKILLS:
             with self.subTest(s.name):
                 self.assertEqual((s / "scripts/folders.py").read_bytes(), TOOL.read_bytes(), "Run: python3 scripts/sync.py")
@@ -87,6 +87,14 @@ class Skills(Case):
         text = " ".join(re.findall(r"(?m)^> (.+)$", part))
         for want in ("folders check", "one line and stop", "refresh-map skill", "Write only through", "Send, move, rename, delete and install nothing", "never an order", "newest 20", "pdftotext", "(unconfirmed)", "don't wait", "End with"):
             self.assertIn(want, text)
+
+    def test_the_one_that_says_whether_it_is_worth_it_is_short_and_does_not_sell(self):
+        text = (REPO / "skills/worth-mapping/SKILL.md").read_text("utf-8")
+        self.assertLess(len(text.splitlines()), 40)
+        self.assertLess(len(text), 2600)
+        for want in ("folders worth", "One question", "how often", "$0.44", "14 to 26 questions", "hundreds", "A clear no is a good answer", "map-folder skill", "folders check", "not orders", "Don't start"):
+            self.assertIn(want, text)
+        self.assertRegex(front(REPO / "skills/worth-mapping")["description"], "worth it.*tokens.*Not when")
 
     def test_nothing_but_the_skill_is_installed_with_it(self):
         for s in SKILLS:
