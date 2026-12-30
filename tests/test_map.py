@@ -2436,7 +2436,7 @@ class PeoplesWords(Case):
 
     def replaced(self, out):
         """The rows under the heading. Each is a whole command."""
-        return [x[2:] for x in out.partition("Put back what still holds:\n")[2].splitlines() if x.startswith("  ")]
+        return [x[2:] for x in out.partition("Put back what still holds, with `folders` typed as before:\n")[2].splitlines() if x.startswith("  ")]
 
     def back(self, rows, cwd=None):
         """What `describe` says when an agent runs those rows."""

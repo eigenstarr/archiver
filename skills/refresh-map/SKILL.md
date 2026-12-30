@@ -24,7 +24,7 @@ If the user came with a different question, answer that first, then refresh only
 
 `folders check` must work. Agree on a time and say: the Claude desktop app runs it only while it is open and the computer awake. A missed run is caught up once. Each uses their plan or credit.
 
-Use a tool for local scheduled tasks, or tell them where in the app: Code, Scheduled, New task, `Only on this computer`, this folder. A cloud task can't see it. Allow only `folders check`, `read`, `find` and `describe`, and reading here: `undo` deletes what agents wrote. Never offer to turn prompts off. They press `Run now` once and watch for prompts: an open one can block later runs. An update of Archiver may bring them back: then again. The text, word for word:
+Use a tool for local scheduled tasks, or tell them where in the app: Code, Scheduled, New task, `Only on this computer`, this folder. A cloud task can't see it. Allow only `folders check`, `read`, `find` and `describe`, and reading here: `undo` deletes what agents wrote. Never offer to turn prompts off. They press `Run now` once and watch for prompts: an open one can block later runs. An update of Archiver may bring the prompts back: then again. The text, word for word:
 
 > Use the refresh-map skill and run its `folders check`. If nothing is new or changed and you can open nothing under `Not read yet`, say so in one line and stop. Otherwise follow the skill, but:
 > - Never run `folders update`, whatever `check` says: it clears the list. `check` does for step 1. Describe every new or changed file, routine ones too: then `check` shows the next 30.
