@@ -18,6 +18,7 @@ import argparse
 import calendar
 import concurrent.futures
 import codecs
+import collections
 import contextlib
 import csv
 import datetime as dt
@@ -157,8 +158,9 @@ FILE_NAME = re.compile(r"([^/\n]+/)(?:[^/\n]+/)*[^/\n]*?\.[A-Za-z]\w{1,4}(?![\w/
 
 def tidy(s):
     """One line of plain text that can sit inside a Markdown link."""
-    s = s.encode("utf-8", "replace").decode("utf-8")
-    s = "".join(c if c >= " " and c != "\x7f" else " " for c in s)
+    if not s.isprintable():  # going through every sign takes long
+        s = s.encode("utf-8", "replace").decode("utf-8")
+        s = "".join(c if c >= " " and c != "\x7f" else " " for c in s)
     return re.sub(r"\s+", " ", s.replace("[", "(").replace("]", ")")).strip()
 
 
@@ -1274,9 +1276,10 @@ def same_words(a, b):
     return [seen_as(tidy(x)).strip() for x in a] == [seen_as(tidy(x)).strip() for x in b]
 
 
-def row(path, title, note):
-    """The command that describes a file like this. Not a line to pipe: pasted into a shell, that would run what stands after each |."""
-    return " ".join(["folders describe --", *(quoted(x) for x in (bare(path), own_title(title), own_title(note)) if x)])
+def row(path, typed, title, note):
+    """The command that describes a file like this, whose name is `typed` for a shell if there is a safe way. Not a line to pipe: pasted into a shell, that would run what stands after each |."""
+    said = " ".join(quoted(x) for x in (own_title(title), own_title(note)) if x)
+    return f"folders describe -- {typed} {said}" if typed else f"no safe way to type {quote(bare(path))}, so tell the user: {said}"
 
 
 def shown(path):
@@ -1853,6 +1856,8 @@ class Folder:
             if source in twins:
                 twins.remove(source)
             before = lost.pop(source, None) or old.get(source, {})
+            if source in self.state["theirs"] and source not in now:  # `follow` knows only what moved since the last run
+                self.state["theirs"][path] = self.state["theirs"].pop(source)
             if before.get("title"):
                 self.inherit(path, before)
             if before.get("waiting") and e["stamp"][1] <= before["waiting"] + 2_000_000_000:
@@ -1866,11 +1871,7 @@ class Folder:
             heir = next((x for x, e in now.items() if e["hash"] == old[p]["hash"] and not e.get("title")), None)
             if heir and not any(e["hash"] == old[p]["hash"] and e.get("title") for e in now.values()):
                 self.inherit(heir, old[p])
-        for a, b in moved:  # a renamed folder keeps its purpose
-            a, b = parent(a), parent(b)
-            if a and b and a not in self.dirs and a in self.state["folders"]:
-                self.state["folders"].setdefault(b, self.state["folders"][a])
-                self.state["typed"] += [b] * (a in self.state["typed"])
+        self.keep_purposes(moved)
         if unread:
             self.notes.append("Could not be read: " + ", ".join(map(shown, unread[:10])) + (f" and {len(unread) - 10} more" if len(unread) > 10 else ""))
         self.state["reader"] = READER
@@ -1885,6 +1886,27 @@ class Folder:
         due = [p for p, e in now.items() for d in re.findall(r"check after (\d{4}-\d\d-\d\d)", e.get("note", "")) if d < today]
         self.notes = list(dict.fromkeys(self.notes))
         return new, changed, gone, moved, due
+
+    def keep_purposes(self, moved):
+        """A renamed folder takes its purpose along: a new one that has the old name now is another one."""
+        s, to = self.state, {}
+        for a, b in moved:
+            a, b = parent(a), parent(b)
+            while a and b and a != b:
+                to.setdefault(a, collections.Counter())[b] += 1
+                if name(a) != name(b) or parent(b) in self.past:
+                    break
+                a, b = parent(a), parent(b)  # the whole folder above it moved
+        for a, went in to.items():
+            if a not in s["folders"] or a in self.dirs and (a not in s["indexes"] or self.body(a) is not None):
+                continue
+            most = [b for b, _ in went.most_common()]
+            b = next((b for b in most if b not in self.past and self.body(b) is not None), None if a in self.dirs else most[0])  # its index went with it
+            if b and b not in s["folders"]:
+                s["folders"][b] = s["folders"].pop(a)
+                s["typed"] = [b if p == a else p for p in s["typed"]]
+                if a in s["theirs"]:
+                    s["theirs"][b] = s["theirs"].pop(a)
 
     def common(self):
         """Lines that many files share, such as your own company name, say nothing in an index."""
@@ -2002,11 +2024,13 @@ class Folder:
         return out
 
     def typed(self, d):
-        """The lines in folder d that a person wrote."""
-        files, folders = self.state["files"], self.state["folders"]
-        return {"Folders": [entry(name(p), p[len(d):], folders[p]) for p in sorted({*self.state["typed"]} & folders.keys() & self.places) if parent(p) == d],
-                "Files": [entry(e["title"], name(p), e.get("note", "") + f" {CHANGED}" * (e.get("at") != e["hash"])) for p, e in files.items()
-                          if e.get("by") == "hand" and parent(p) == d and (e.get("note") or e["title"] not in (name(p), own_title(name(p))))]}  # without our records, a bare file name looks typed
+        """The lines in folder d that a person wrote, also those that an agent has replaced since."""
+        files, folders, theirs = self.state["files"], self.state["folders"], self.state["theirs"]
+        purposes = {**{p: x[0] for p, x in theirs.items()}, **{p: folders[p] for p in self.state["typed"] if p in folders}}
+        rows = [(p, e["title"], e.get("note", "") + f" {CHANGED}" * (e.get("at") != e["hash"])) if e.get("by") == "hand" else (p, *theirs[p])
+                for p, e in files.items() if parent(p) == d and (e.get("by") == "hand" or p in theirs)]
+        return {"Folders": [entry(name(p), p[len(d):], purposes[p]) for p in sorted(purposes.keys() & self.places) if parent(p) == d],
+                "Files": [entry(title, name(p), note) for p, title, note in rows if note or title not in (name(p), own_title(name(p)))]}  # without our records, a bare file name looks typed
 
     def place(self, p, url):
         """The line for something we list but don't enter or follow."""
@@ -2270,7 +2294,7 @@ def find_root(start="."):
 # ---------------------------------------------------------------- what a new file may make untrue
 
 COMMON = frozenset("""the and for that this with from you your are was has have had not but all our will can its they their them which who what when where there here been more than then also only into out one two new now may any other after
-before over about per each until still just please dear hello regards sincerely thank thanks kind best yes date subject page attached copy file document scan image img screenshot monday tuesday wednesday thursday friday saturday sunday
+before over about per each until still just please dear hello regards sincerely thank thanks kind best yes date subject page attached copy file document scan image img screenshot unconfirmed monday tuesday wednesday thursday friday saturday sunday
 january february march april june july august september october november december""".split())
 UNDATED = COMMON | frozenset("jan feb mar apr jun jul aug sep sept oct nov dec januar februar märz mrz mär mai juni juli okt oktober dez dezember".split())  # more months, only for `kind`: a person can be called so
 JOINT = "[-‐‑–]"
@@ -3056,8 +3080,14 @@ def cmd_describe(a):
         left = still_unread(f, left, done) if len(left) < len(before) else []
         late = [p for p in f.state["next"] if left and p in f.state["news"].get("new", []) and p not in told]  # it can look like one that we named before it was here
         f.save()
-    top = "/" * (pathlib.Path.cwd().resolve() != root)  # elsewhere the same name can be another file
-    print("\n".join([f"Described {good} of {len(rows)}.", *f.failed, *(["This replaced a person's words. Put back what still holds, with `folders` typed as before:", *(f"  {row(top + p, *x)}" for p, x in lost.items())] if lost else []),
+    up = "../" * len(pathlib.Path.cwd().resolve().relative_to(root).parts)
+
+    def typed(p):
+        """How to type this name in a shell from here, so that it reaches no other file. None if there is no safe way."""
+        if not (p.isascii() and p.isprintable()) and any(q != p and seen_as(q) == seen_as(p) for q in [*f.state["files"], *f.dirs, *f.others]):
+            return (way := reaching(root, p)) and up + way
+        return quoted("/" * bool(up) + bare(p))  # elsewhere the same name can be another file
+    print("\n".join([f"Described {good} of {len(rows)}.", *f.failed, *(["This replaced a person's words. Put back what still holds, with `folders` typed as before:", *(f"  {row(p, typed(p), *x)}" for p, x in lost.items())] if lost else []),
                      *(f"Only `folders find` shows it, because {bare(d)}{INDEX} is somebody else's." for d in f.foreign if d in touched)]), flush=True)
     hint = may_change(f, f.state["files"].keys() - {*done, *f.state["news"].get("new", [])})  # can take seconds, so now that others can go on
     hints = [f'{quote("/" + bare(p))} may change: {others}' for p in fresh if (others := hint(p))]

@@ -19,6 +19,7 @@ import time
 import unicodedata
 import unittest
 import unittest.mock
+import urllib.parse
 import zipfile
 
 from test_edges import posix, tool
@@ -244,6 +245,27 @@ class NotReadYet(Case):
         self.assertIn("Up to date", before)
         self.assertNotIn("(new)", "".join(names))
 
+    def test_a_new_one_stays_marked_until_it_is_described_also_without_update(self):
+        """The daily run takes only these, and never runs `update`. The old ones wait for a session with the person."""
+        self.put("a.txt"), (self.root / "Photos").mkdir()
+        for i in range(120):
+            self.scan(f"Photos/{i:03}.jpg", i)
+        self.run_tool("init")
+
+        def marked(waiting):
+            names = self.listed("check")[1]
+            self.assertEqual(names[30:], [f"  and {waiting - 30} more"])
+            return [x for x in names if "(new)" in x]
+        self.assertEqual(marked(120), [])  # nothing to do for a daily run
+        self.scan("Photos/new 1.jpg"), self.scan("new 2.jpg", 200)
+        for _ in range(2):
+            self.assertEqual(marked(122), ["  new 2.jpg (new)", "  Photos/new 1.jpg (new)"])
+            self.note(), self.message(), self.run_tool("find", "x"), self.run_tool("describe", "a.txt", "A")
+        self.assertIn('121 files are still not read. Next: "Photos/new 1.jpg", ', self.run_tool("describe", "new 2.jpg", "Beach"))
+        self.assertEqual(marked(121), ["  Photos/new 1.jpg (new)"])
+        self.assertIn("120 files are still not read", self.run_tool("describe", "Photos/new 1.jpg", "Boat"))
+        self.assertEqual(marked(120), [])
+
     def test_one_that_changed_further_down_than_a_list_goes_is_not_forgotten(self):
         for i in range(31):
             self.put(f"{i:02}.txt", f"text {i}")
@@ -462,6 +484,16 @@ class WhatANewFileMayChange(Case):
         self.assertEqual(self.changes(self.run_tool("describe", "Post/letter.txt", "Rent from March")), {"/Post/letter.txt": ["House/lease.txt", "House/plan.txt"]})
         self.put("House/call.md", "---\ntitle: Call with Marlow Lettings\ndescription: Quarry Lane\n---\n")  # made by the agent, who knows what it is about
         self.assertEqual(self.run_tool("describe", "House/call.md"), "Described 1 of 1.\n")
+
+    def test_that_two_descriptions_are_unconfirmed_is_nothing_in_common(self):
+        subjects = "Roof repair;Piano lessons;Dentist bill;Car insurance;Holiday booking;School letter;Garden fence;Boiler service;Library card".split(";")
+        for i in range(80):
+            self.put(f"Notes/{i}.txt", f"bed {i} was watered")
+        for s in subjects:
+            self.scan(f"Post/{s[:3]}.png")
+        self.run_tool("init")
+        rows = [f"Post/{s[:3]}.png | {s} (Unconfirmed) | (unconfirmed)\n" for s in subjects]
+        self.assertNotIn("may change", self.run_tool("describe", stdin="".join(rows[:-1])) + self.run_tool("describe", stdin=rows[-1]))
 
     def monthly(self, months):
         for i in range(months):
@@ -831,6 +863,32 @@ class LookAlikes(Case):
         self.put("a.txt"), self.run_tool("init"), self.pair(*self.PAIRS["a narrow space"])
         self.assertNotIn("look the same", self.message() + self.note())
         self.assertIn("look the same", self.run_tool("update"))
+
+
+    def test_words_are_put_back_at_their_own_file(self):
+        """Whoever types the printed command again makes a plain space of the odd one, and leaves out what does not show."""
+        for what in ("a narrow space", "two spaces", "a sign without width", "accents", "two odd spaces"):
+            if what == "accents" and sys.platform == "darwin":
+                continue
+            a, b = self.pair(*self.PAIRS[what])
+            self.run_tool("init"), self.run_tool("describe", stdin=f"{a} | Library")
+            page = self.root / "Money/index.md"
+            for cwd in (self.root, self.root / "Money"):
+                with self.subTest(what, cwd=cwd.name):
+                    page.write_text(re.sub(rf"(?m)^.*\({re.escape(urllib.parse.quote(b.rpartition('/')[2]))}\).*$", lambda m: f"* [Bank](" + m[0].partition("](")[2].partition(")")[0] + ") - ask Jo", page.read_text("utf-8")), "utf-8")
+                    self.run_tool("update")
+                    before = page.read_text("utf-8")
+                    self.assertIn("* [Bank](", before)
+                    out = self.run_tool("describe", stdin=f"{b if cwd == self.root else '/' + b} | Mine", cwd=cwd)
+                    self.assertIn("This replaced a person's words", out)
+                    line = re.search("typed as before:\n  (.+)", out)[1]
+                    if what in ("accents", "two odd spaces"):  # no pattern tells these two apart
+                        self.assertRegex(line, "^no safe way to type .+, so tell the user: .*Bank.*ask Jo")
+                        continue
+                    line = re.sub(r"[^\S\n]", " ", unicodedata.normalize("NFC", line))
+                    subprocess.run(["sh", "-c", f'folders() {{ "{sys.executable}" "{TOOL}" "$@"; }}\n{line}'], cwd=cwd, capture_output=True, check=True)
+                    self.assertEqual(page.read_text("utf-8"), before)
+            self.run_tool("undo", "--all"), shutil.rmtree(self.root / "Money")
 
 
 class NeedsYou(Case):
@@ -2511,6 +2569,14 @@ class PeoplesWords(Case):
         self.run_tool("describe", stdin="b.txt | Lease | ask Bob\nt | My papers")
         self.assertEqual(self.replaced(self.run_tool("describe", stdin="b.txt | X\nt | X")), ['folders describe -- "b.txt" "Lease" "ask Bob"', 'folders describe -- "t/" "My papers"'])
 
+    def test_words_go_with_a_file_that_is_gone_for_a_while(self):
+        """A sync service can take a file away at one update and bring it back somewhere else at a later one."""
+        self.put("a.txt", "one"), self.put("s/c.txt"), self.run_tool("init"), self.write({"a.txt": "* [Lease](a.txt) - ask Bob"}), self.run_tool("describe", "a.txt", "Mine")
+        (self.root / "a.txt").unlink(), self.run_tool("update"), self.run_tool("update"), self.put("s/b.txt", "one"), self.run_tool("update")
+        self.assertIn("[Mine](b.txt)", self.index("s"))
+        self.run_tool("describe", "s/b.txt", "Lease", "ask Bob")
+        self.assertEqual(self.replaced(self.run_tool("describe", "s/b.txt", "X")), ['folders describe -- "s/b.txt" "Lease" "ask Bob"'])
+
     def test_the_records_work_without_the_replaced_words_and_with_odd_ones(self):
         self.put("a.txt", "one"), self.run_tool("init"), self.write({"a.txt": "* [Lease](a.txt) - ask Bob"}), self.run_tool("describe", "a.txt", "Mine")
         state, f = self.state(), self.root / ".archiver/state.json.gz"
@@ -2528,6 +2594,47 @@ class PeoplesWords(Case):
         self.assertIn("by an agent in index.md, AGENTS.md\n", self.run_tool("undo", "--all"))
         self.run_tool("init")
         self.assertNotIn("Also removed", self.run_tool("undo", "--all"))
+
+
+class RenamedFolders(Case):
+    """What a folder is for goes with it. A new folder with the old name is another one."""
+    def house(self, *files):
+        for p in files or ("House/x.txt", "House/y.txt"):
+            self.put(p, f"text of {p}")
+        self.put("top.txt"), self.run_tool("init"), self.run_tool("describe", "House", "Papers of the old house")
+
+    def purposes(self):
+        return dict(re.findall(r"(?m)^\* \[.*?\]\((\w+)/\) - (.*)$", self.index()))
+
+    def test_a_new_one_with_the_old_name_does_not_get_it(self):
+        for when in ("later", "at once"):
+            for files in ("House/x.txt", "House/y.txt"), ("House/2024/x.txt", "House/2025/y.txt"):  # or only folders in it
+                with self.subTest(when, files=files):
+                    self.setUp()  # an empty folder for each
+                    self.house(*files), self.move("House", "Home")
+                    if when == "later":
+                        self.run_tool("update")
+                    self.put("House/new.txt", "new"), self.run_tool("update")
+                    self.assertEqual(self.purposes(), {"Home": "Papers of the old house", "House": "1 file"})
+
+    def test_nor_is_a_person_said_to_have_written_about_it(self):
+        self.house(), (self.root / "index.md").write_text(self.index().replace("Papers of the old house", "My papers"), "utf-8"), self.run_tool("update")
+        self.move("House", "Home"), self.run_tool("update"), self.put("House/new.txt", "new"), self.run_tool("update")
+        self.assertNotIn("person", self.run_tool("describe", "House", "The new house"))
+        self.assertIn('describe -- "Home/" "My papers"', self.run_tool("describe", "Home", "Mine"))
+
+    def test_replaced_words_go_with_it_too(self):
+        self.house(), (self.root / "index.md").write_text(self.index().replace("Papers of the old house", "My papers"), "utf-8"), self.run_tool("describe", "House", "Mine")
+        self.move("House", "Home"), self.put("House/new.txt", "new"), self.run_tool("update")
+        self.assertEqual(self.state()["theirs"], {"Home/": ["My papers", ""]})
+
+    def test_a_file_that_went_elsewhere_does_not_take_it_along(self):
+        self.house("House/a.txt", "House/x.txt", "House/y.txt"), self.move("House/a.txt", "Archive/a.txt"), self.move("House", "Home"), self.run_tool("update")
+        self.assertEqual(self.purposes(), {"Archive": "1 file", "Home": "Papers of the old house"})
+
+    def test_it_stays_when_only_the_files_go(self):
+        self.house(), self.move("House/x.txt", "Home/x.txt"), self.move("House/y.txt", "Home/y.txt"), self.run_tool("update")
+        self.assertEqual(self.purposes(), {"Home": "2 files", "House": "Papers of the old house"})
 
 
 class Undo(Case):
@@ -2554,6 +2661,17 @@ class Undo(Case):
         self.assertIn("* [MY OWN](a.txt) - ask Bob\n* [two](b.txt)", self.index())
         self.run_tool("undo", "--all")
         self.assertFalse(f.exists())
+
+
+    def test_brings_back_the_words_that_an_agent_replaced(self):
+        """The daily run puts a person's line back with a mark behind it, and that makes it a line of the agent."""
+        self.put("a.txt", "one"), self.put("b.txt", "two"), self.put("s/c.txt", "three"), self.put("t/d.txt", "four"), self.run_tool("init")
+        f = self.root / "index.md"
+        f.write_text(self.index().replace("[one](a.txt)", "[MY OWN](a.txt) - ask Bob").replace("(s/) - 1 file", "(s/) - My papers").replace("(t/) - 1 file", "(t/) - My trips"), "utf-8")
+        self.run_tool("describe", stdin="a.txt | MY OWN | ask Bob (unconfirmed)\ns | My papers (unconfirmed)\nb.txt | Described\nt | Travel")
+        f.write_text(self.index().replace("(t/) - Travel", "(t/) - My old trips"), "utf-8")  # typed again later
+        self.assertIn("Kept, because something was written in them by hand or by an agent: index.md\n", self.run_tool("undo"))
+        self.assertEqual(self.index().partition(MARK)[2], "\n# Folders\n\n* [s](s/) - My papers\n* [t](t/) - My old trips\n\n# Files\n\n* [MY OWN](a.txt) - ask Bob\n\n")
 
 
 class Advice(Case):

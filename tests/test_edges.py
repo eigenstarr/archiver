@@ -403,6 +403,18 @@ class Speed(Case):
         self.assertLess(time.time() - start, 4 * first + 2)  # compared, because computers differ
 
 
+    def test_only_a_title_with_odd_signs_is_gone_through_sign_by_sign(self):
+        """Each message waits for the titles of all files."""
+        tidy, plain = tool().tidy, "Invoice-17" * 50_000
+
+        def took(s):
+            start = time.perf_counter()
+            tidy(s)
+            return time.perf_counter() - start
+        self.assertLess(min(took(plain) for _ in range(7)) * 2, min(took(plain + "\n") for _ in range(7)))
+        self.assertEqual(tidy("a\tb\x00c\x7fd\u2028e\u2029\u3000f\ud800\udcff [g]\u200b\u202e\u0378 "), "a b c d e f?? (g)\u200b\u202e\u0378")
+
+
 class Worth(Case):
     """`folders worth` says before anything is set up whether a map is likely to pay off. It only counts."""
     TEXT = "The parties agree on the terms below, and either of them may end this with notice of a month.\n" * 10
