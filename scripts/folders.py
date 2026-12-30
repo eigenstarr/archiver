@@ -2837,7 +2837,7 @@ def cmd_describe(a):
         late = [p for p in f.state["next"] if left and p in f.state["news"].get("new", []) and p not in told]  # it can look like one that we named before it was here
         f.save()
     top = "/" * (pathlib.Path.cwd().resolve() != root)  # elsewhere the same name can be another file
-    print("\n".join([f"Described {good} of {len(rows)}.", *f.failed, *(["This replaced a person's words. Put back what still holds:", *(f"  {row(top + p, *x)}" for p, x in lost.items())] if lost else []),
+    print("\n".join([f"Described {good} of {len(rows)}.", *f.failed, *(["This replaced a person's words. Put back what still holds, with `folders` typed as before:", *(f"  {row(top + p, *x)}" for p, x in lost.items())] if lost else []),
                      *(f"Only `folders find` shows it, because {bare(d)}{INDEX} is somebody else's." for d in f.foreign if d in touched)]), flush=True)
     hint = may_change(f, f.state["files"].keys() - {*done, *f.state["news"].get("new", [])})  # can take seconds, so now that others can go on
     hints = [f'{quote("/" + bare(p))} may change: {others}' for p in fresh if (others := hint(p))]
