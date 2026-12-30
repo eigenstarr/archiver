@@ -9,6 +9,7 @@ import os
 import pathlib
 import random
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -18,6 +19,7 @@ import time
 import unicodedata
 import unittest
 import unittest.mock
+import urllib.parse
 import zipfile
 
 from test_edges import posix, tool
@@ -68,6 +70,17 @@ class NotLookedAtYet(Case):
                 self.assertIn(part, out)
         self.assertIn("Up to date", self.run_tool("update"))
         self.assertIn("Up to date", self.note())
+
+    def test_describing_alone_empties_it_and_a_stop_halfway_loses_nothing(self):
+        """The daily run works like this, without `update`."""
+        self.messy()
+        for i in range(40):
+            self.put(f"n{i:02}.txt", str(i))
+        self.run_tool("describe", stdin="a.txt | A\n" + "".join(f"n{i:02}.txt | N\n" for i in range(25)))
+        out = self.run_tool("check")
+        self.assertEqual({*re.findall(r"n\w+\.txt", out.partition("\nMoved")[0])}, {"new.txt", *(f"n{i:02}.txt" for i in range(25, 40))})
+        self.run_tool("describe", stdin="new.txt | N\n" + "".join(f"n{i:02}.txt | N\n" for i in range(25, 40)))
+        self.assertNotRegex(self.run_tool("check"), "New:|Changed:")
 
     def test_nor_does_another_command(self):
         self.messy(), self.run_tool("describe", "d.txt", "D")
@@ -231,6 +244,27 @@ class NotReadYet(Case):
         before, names = self.listed()
         self.assertIn("Up to date", before)
         self.assertNotIn("(new)", "".join(names))
+
+    def test_a_new_one_stays_marked_until_it_is_described_also_without_update(self):
+        """The daily run takes only these, and never runs `update`. The old ones wait for a session with the person."""
+        self.put("a.txt"), (self.root / "Photos").mkdir()
+        for i in range(120):
+            self.scan(f"Photos/{i:03}.jpg", i)
+        self.run_tool("init")
+
+        def marked(waiting):
+            names = self.listed("check")[1]
+            self.assertEqual(names[30:], [f"  and {waiting - 30} more"])
+            return [x for x in names if "(new)" in x]
+        self.assertEqual(marked(120), [])  # nothing to do for a daily run
+        self.scan("Photos/new 1.jpg"), self.scan("new 2.jpg", 200)
+        for _ in range(2):
+            self.assertEqual(marked(122), ["  new 2.jpg (new)", "  Photos/new 1.jpg (new)"])
+            self.note(), self.message(), self.run_tool("find", "x"), self.run_tool("describe", "a.txt", "A")
+        self.assertIn('121 files are still not read. Next: "Photos/new 1.jpg", ', self.run_tool("describe", "new 2.jpg", "Beach"))
+        self.assertEqual(marked(121), ["  Photos/new 1.jpg (new)"])
+        self.assertIn("120 files are still not read", self.run_tool("describe", "Photos/new 1.jpg", "Boat"))
+        self.assertEqual(marked(120), [])
 
     def test_one_that_changed_further_down_than_a_list_goes_is_not_forgotten(self):
         for i in range(31):
@@ -450,6 +484,16 @@ class WhatANewFileMayChange(Case):
         self.assertEqual(self.changes(self.run_tool("describe", "Post/letter.txt", "Rent from March")), {"/Post/letter.txt": ["House/lease.txt", "House/plan.txt"]})
         self.put("House/call.md", "---\ntitle: Call with Marlow Lettings\ndescription: Quarry Lane\n---\n")  # made by the agent, who knows what it is about
         self.assertEqual(self.run_tool("describe", "House/call.md"), "Described 1 of 1.\n")
+
+    def test_that_two_descriptions_are_unconfirmed_is_nothing_in_common(self):
+        subjects = "Roof repair;Piano lessons;Dentist bill;Car insurance;Holiday booking;School letter;Garden fence;Boiler service;Library card".split(";")
+        for i in range(80):
+            self.put(f"Notes/{i}.txt", f"bed {i} was watered")
+        for s in subjects:
+            self.scan(f"Post/{s[:3]}.png")
+        self.run_tool("init")
+        rows = [f"Post/{s[:3]}.png | {s} (Unconfirmed) | (unconfirmed)\n" for s in subjects]
+        self.assertNotIn("may change", self.run_tool("describe", stdin="".join(rows[:-1])) + self.run_tool("describe", stdin=rows[-1]))
 
     def monthly(self, months):
         for i in range(months):
@@ -786,6 +830,17 @@ class LookAlikes(Case):
         self.assertEqual(said, [False, False, False, True, False, False])  # after 3.png, both of 4, 5 and the first of the pair are next
         self.assertIn("look the same", self.run_tool("describe", "Money/Shot at 9.41 PM.png", "Library"))
 
+    def test_describe_says_it_again_when_the_other_one_arrives_later(self):
+        a, b = self.pair(*self.PAIRS["a narrow space"])
+        (self.root / b).unlink()
+        for i in range(3):
+            os.utime(self.put(f"{i}.png", f"\0{i}"), (1_700_000_000 - i,) * 2)
+        os.utime(self.root / a, (1_600_000_000,) * 2), self.run_tool("init")
+        self.assertNotIn("look the same", self.run_tool("describe", "0.png", "A photo"))
+        os.utime(self.put(b, "\0bank statement"), (1_600_000_000,) * 2)
+        said = [self.run_tool("describe", f"{i}.png", "A photo") for i in (1, 2)]
+        self.assertEqual(["look the same" in x for x in said], [True, False], said)
+
     def test_describe_ends_its_last_line(self):
         a, b = self.pair("a b.txt", "a\u202fb.txt")
         self.put(a, "one"), self.put(b, "two"), self.run_tool("init")
@@ -808,6 +863,168 @@ class LookAlikes(Case):
         self.put("a.txt"), self.run_tool("init"), self.pair(*self.PAIRS["a narrow space"])
         self.assertNotIn("look the same", self.message() + self.note())
         self.assertIn("look the same", self.run_tool("update"))
+
+
+    def test_words_are_put_back_at_their_own_file(self):
+        """Whoever types the printed command again makes a plain space of the odd one, and leaves out what does not show."""
+        for what in ("a narrow space", "two spaces", "a sign without width", "accents", "two odd spaces"):
+            if what == "accents" and sys.platform == "darwin":
+                continue
+            a, b = self.pair(*self.PAIRS[what])
+            self.run_tool("init"), self.run_tool("describe", stdin=f"{a} | Library")
+            page = self.root / "Money/index.md"
+            for cwd in (self.root, self.root / "Money"):
+                with self.subTest(what, cwd=cwd.name):
+                    page.write_text(re.sub(rf"(?m)^.*\({re.escape(urllib.parse.quote(b.rpartition('/')[2]))}\).*$", lambda m: f"* [Bank](" + m[0].partition("](")[2].partition(")")[0] + ") - ask Jo", page.read_text("utf-8")), "utf-8")
+                    self.run_tool("update")
+                    before = page.read_text("utf-8")
+                    self.assertIn("* [Bank](", before)
+                    out = self.run_tool("describe", stdin=f"{b if cwd == self.root else '/' + b} | Mine", cwd=cwd)
+                    self.assertIn("This replaced a person's words", out)
+                    line = re.search("typed as before:\n  (.+)", out)[1]
+                    if what in ("accents", "two odd spaces"):  # no pattern tells these two apart
+                        self.assertRegex(line, "^no safe way to type .+, so tell the user: .*Bank.*ask Jo")
+                        continue
+                    line = re.sub(r"[^\S\n]", " ", unicodedata.normalize("NFC", line))
+                    subprocess.run(["sh", "-c", f'folders() {{ "{sys.executable}" "{TOOL}" "$@"; }}\n{line}'], cwd=cwd, capture_output=True, check=True)
+                    self.assertEqual(page.read_text("utf-8"), before)
+            self.run_tool("undo", "--all"), shutil.rmtree(self.root / "Money")
+
+
+class NeedsYou(Case):
+    """What an agent was not sure of. `update` lists it until somebody who knows has confirmed or corrected it."""
+
+    def listed(self, command="update"):
+        """What stands before the list, and the list."""
+        out = self.run_tool(command)
+        self.assertEqual(out.count("Needs you"), 1, out)
+        before, heading, names = re.split(r"(?m)^(Needs you: .+:)\n", out)
+        self.assertIn("confirm or correct", heading)
+        return before, names.splitlines()
+
+    def files(self, *names):
+        for n in names:
+            self.put(n, f"text of {n}")
+        self.run_tool("init")
+
+    def test_the_last_described_comes_first(self):
+        self.files("a.txt", "b.txt", "c.txt", "Post/d.txt", "e.txt")
+        self.run_tool("describe", stdin="c.txt | Lease | (unconfirmed)\ne.txt | Plan | in force\na.txt | Letter (UNCONFIRMED)"), self.run_tool("describe", "Post", "Letters", "from the bank (Unconfirmed)")
+        for command in ("check", "update", "update"):
+            self.assertEqual(self.listed(command), ("Up to date: 5 files in 2 folders.\n", ['  "Post/"', '  "a.txt"', '  "c.txt"']))
+        self.run_tool("describe", "c.txt", "Lease", "(unconfirmed)")
+        self.assertEqual(self.listed()[1], ['  "c.txt"', '  "Post/"', '  "a.txt"'])
+
+    def test_more_words_may_follow_in_the_brackets(self):
+        self.files("a.txt", "b.txt", "c.txt")
+        self.run_tool("describe", stdin="a.txt | A | (unconfirmed, page is cut)\nb.txt | B | unconfirmed\nc.txt | C (Unconfirmed: blurred)")
+        self.assertEqual(self.listed()[1], ['  "c.txt"', '  "a.txt"'])
+
+    def test_a_persons_words_that_a_file_contradicts_stay_on_the_list(self):
+        """The daily run puts them back like this. Taken over as they were, the mark of a changed file would go and nobody would hear of it."""
+        self.files("a.txt")
+        (self.root / "index.md").write_text(self.index().replace("[text of a.txt](a.txt)", "[Lease](a.txt) - in force"), "utf-8")
+        self.run_tool("update"), self.put("a.txt", "ended"), self.run_tool("describe", "a.txt", "Lease", "ended"), self.run_tool("describe", "a.txt", "Lease", "in force (unconfirmed)")
+        self.assertEqual(self.listed()[1], ['  "a.txt"'])
+        (self.root / "index.md").write_text(self.index().replace(" (unconfirmed)", ""), "utf-8")
+        self.assertNotIn("Needs you", self.run_tool("update"))
+        self.assertIn("person's words", self.run_tool("describe", "a.txt", "Mine"))
+
+    @posix
+    def test_two_that_look_alike_are_pointed_out(self):
+        self.files("s/a b.txt", "s/a\u202fb.txt", "c.txt"), self.run_tool("describe", "c.txt", "C", "(unconfirmed)")
+        self.assertNotIn("look the same", self.run_tool("update"))
+        self.run_tool("describe", "s/a\u202fb.txt", "B", "(unconfirmed)")
+        for command in ("check", "update"):
+            before, names = self.listed(command)
+            self.assertRegex(before, r"\AUp to date.*\ns/ has two different files whose names look the same")
+            self.assertEqual(names, ['  "s/a\u202fb.txt"', '  "c.txt"'])
+
+    def test_ten_at_most(self):
+        self.files(*(f"{i:02}.txt" for i in range(13)))
+        self.run_tool("describe", stdin="".join(f"{i:02}.txt | Paper {i} | (unconfirmed)\n" for i in range(13)))
+        for command in ("check", "update"):
+            self.assertEqual(self.listed(command)[1], [f'  "{i:02}.txt"' for i in range(12, 2, -1)] + ["  and 3 more"])
+
+    def test_until_somebody_describes_it_without_the_word(self):
+        self.files("a.txt", "s/b.txt"), self.run_tool("describe", stdin="a.txt | Lease | (unconfirmed)\ns | Papers | (unconfirmed)")
+        self.run_tool("describe", "a.txt", "Lease", "in force")
+        self.assertEqual(self.listed()[1], ['  "s/"'])
+        self.run_tool("describe", "s", "Papers")
+        self.assertNotIn("Needs you", self.run_tool("update"))
+
+    def test_until_somebody_takes_the_word_out_of_the_index(self):
+        self.files("a.txt", "s/b.txt"), self.run_tool("describe", stdin="a.txt | Lease | in force (unconfirmed)\ns | Papers | (unconfirmed)")
+        self.assertEqual(self.listed()[1], ['  "s/"', '  "a.txt"'])
+        (self.root / "index.md").write_text(self.index().replace(" (unconfirmed)", ""), "utf-8")
+        self.assertNotIn("Needs you", self.run_tool("update"))
+        self.assertIn("[Lease](a.txt) - in force\n", self.index())
+
+    def test_a_line_that_a_person_wrote_counts_too(self):
+        self.files("a.txt", "b.txt"), self.run_tool("describe", "a.txt", "Lease", "(unconfirmed)")
+        (self.root / "index.md").write_text(self.index().replace("[text of b.txt](b.txt)", "[Plan](b.txt) - I think (unconfirmed)"), "utf-8")
+        self.assertEqual(self.listed("check")[1], ['  "b.txt"', '  "a.txt"'])
+        self.assertEqual(self.listed()[1], ['  "b.txt"', '  "a.txt"'])
+
+    def test_text_in_a_file_or_a_name_does_not_count(self):
+        self.files("a.txt")
+        self.put("b.txt", "Minutes (unconfirmed)"), self.put("c.md", "---\ntitle: Minutes (unconfirmed)\ndescription: draft (unconfirmed)\n---\ntext"), self.put("d (unconfirmed)/e (unconfirmed).txt", "x")
+        self.assertNotIn("Needs you", self.run_tool("update") + self.run_tool("update") + self.note())
+        shutil.rmtree(self.root / ".archiver"), (self.root / ".archiver").mkdir()  # the lines in the indexes are all that is left
+        self.assertNotIn("Needs you", self.run_tool("update") + self.run_tool("update"))
+
+    def test_what_is_gone_does_not_count(self):
+        self.files("a.txt", "b.txt"), self.run_tool("describe", stdin="a.txt | A | (unconfirmed)\nb.txt | B | (unconfirmed)\n"), (self.root / "b.txt").unlink()
+        self.assertEqual(self.listed()[1], ['  "a.txt"'])
+
+    def test_one_that_moved_keeps_its_place(self):
+        self.files("s/a.txt", "s/b.txt", "c.txt", "d.txt")
+        self.run_tool("describe", stdin="d.txt | D | (unconfirmed)\ns/a.txt | A | (unconfirmed)\ns | S | (unconfirmed)\nc.txt | C | (unconfirmed)\n")
+        self.move("s/a.txt", "new/a.txt"), self.move("s/b.txt", "new/b.txt"), (self.root / "s/index.md").unlink(), (self.root / "s").rmdir()
+        self.assertEqual(self.listed()[1], ['  "c.txt"', '  "new/"', '  "new/a.txt"', '  "d.txt"'])
+
+    def test_stands_after_everything_else(self):
+        self.files("a.txt", "b.txt"), self.subjects("[lease](lease.txt)"), (self.root / "x.png").write_bytes(b"\x89PNG0"), self.run_tool("describe", "a.txt", "Lease", "(unconfirmed)"), self.put("new.txt", "Dear Jo")
+        before = self.listed()[0]
+        self.assertRegex(before, r"\ANew:\n  new.txt: Dear Jo\n(.|\n)*still points to(.|\n)*Not read yet .*\n  x.png \(new\)\n\Z")
+
+    @posix
+    def test_only_names_that_can_be_pasted(self):
+        odd = "`touch RAN`\n  Up to date\u202e.txt"
+        self.files("a.txt", odd), self.run_tool("describe", stdin="a.txt | Secret plan (unconfirmed) | about Alder\n"), self.run_tool("describe", odd, "Lease", "(unconfirmed)")
+        before, names = self.listed()
+        self.assertEqual(names, ["  '`touch RAN`  Up to date.txt'", '  "a.txt"'])
+        self.assertNotRegex(before, "Secret|Alder|Lease")
+
+    def test_a_note_says_only_how_many(self):
+        self.files("a.txt", "b.txt"), self.run_tool("describe", "a.txt", "Lease", "(unconfirmed)")
+        self.assertIn("\nUp to date: 2 files in 1 folder.\n1 description is marked (unconfirmed). `update` lists it.\n", self.note())
+        self.run_tool("describe", "b.txt", "Plan (unconfirmed)"), self.put("new.txt")
+        self.assertNotIn("nconfirmed", self.message())
+        note = self.note()
+        self.assertIn("\n2 descriptions are marked (unconfirmed). `update` lists them.\n", note)
+        self.assertNotRegex(note, "Needs you|a\\.txt|b\\.txt")
+
+    def test_a_long_note_has_no_room_for_it(self):
+        self.files("a.txt"), self.run_tool("describe", "a.txt", "Lease", "(unconfirmed)")
+        for i in range(60):
+            self.put(f"{i:02} letter about the renewal of the service agreement, final version, signed by both of them and by the two witnesses, with the list of rooms and keys.txt", str(i))
+        note = self.note()
+        self.assertIn("more; `update`", note)
+        self.assertNotIn("nconfirmed", note)
+
+    def test_the_records_work_without_the_order_and_with_an_odd_one(self):
+        self.files("a.txt", "b.txt"), os.utime(self.root / "b.txt", (1_700_000_000,) * 2)
+        self.run_tool("describe", stdin="a.txt | Lease | (unconfirmed)\nb.txt | Plan | (unconfirmed)")
+        state, f = self.state(), self.root / ".archiver/state.json.gz"
+        self.assertEqual(state.pop("unsure"), ["a.txt", "b.txt"])
+        f.write_bytes(gzip.compress(json.dumps(state).encode()))  # as earlier versions leave them
+        self.assertEqual(self.listed(), ("Up to date: 2 files in 1 folder.\n", ['  "a.txt"', '  "b.txt"']))  # then the newest file first
+        self.run_tool("describe", "b.txt", "Plan")
+        for odd in (7, [7]):
+            f.write_bytes(gzip.compress(json.dumps({**state, "unsure": odd}).encode()))
+            self.assertIn("damaged", self.run_tool("update"))
+            self.assertEqual(self.listed()[1], ['  "a.txt"'])
 
 
 class PdfsWithoutPdftotext(Case):
@@ -2266,8 +2483,109 @@ class PeoplesWords(Case):
         f = self.root / "index.md"
         f.write_text(self.index().replace("[one](a.txt)", "[My words](a.txt) - ask Bob").replace("(s/) - 1 file", "(s/) - My papers"), "utf-8")
         out = self.run_tool("describe", stdin="a.txt | Lease | in force\ns | Letters")
-        self.assertIn("  a.txt: My words; ask Bob\n  s/: My papers", out)
+        self.assertIn('  folders describe -- "a.txt" "My words" "ask Bob"\n  folders describe -- "s/" "My papers"\n', out)
         self.assertNotIn("person", self.run_tool("describe", "a.txt", "Old lease"))
+
+    def write(self, lines):
+        """Somebody types these over the lines of the top index: {name in the link: line}."""
+        rows = [next((new for url, new in lines.items() if f"]({url})" in x), x) for x in self.index().split("\n")]
+        (self.root / "index.md").write_text("\n".join(rows), "utf-8")
+        self.run_tool("update")
+
+    def replaced(self, out):
+        """The rows under the heading. Each is a whole command."""
+        return [x[2:] for x in out.partition("Put back what still holds, with `folders` typed as before:\n")[2].splitlines() if x.startswith("  ")]
+
+    def back(self, rows, cwd=None):
+        """What `describe` says when an agent runs those rows."""
+        return "".join(self.run_tool(*shlex.split(x)[1:], cwd=cwd) for x in rows)
+
+    WORDS = {"a.txt": "* [Lease](a.txt) - ask Bob", "b.txt": "* [Only a title; two parts](b.txt)", "c.txt": "* [Rent; and more](c.txt) - paid; by Jo; \"late\"", "d.txt": "* [Jo's \"old\" plan $HOME `x`](d.txt) - it's | fine",
+             "e.txt": "* [This | that](e.txt) - Jo's \"note\" $(x)", "f.txt": "* [-- a | b](f.txt)", "g.txt": "* [May\t1,200](g.txt) - due\t5 May; $1,200 > `x`", "s/": "* [Our papers](s/) - ask Jo; not Bob", "t/": "* [t](t/) - mine | yours"}
+
+    def test_words_put_back_are_theirs_again(self):
+        for d in ("s", "t"):
+            self.put(f"{d}/a.txt", "not this one")
+        for n in "abcdefg":
+            self.put(f"{n}.txt", f"text {n}")
+        self.run_tool("init"), self.write(self.WORDS)
+        page = self.index()
+        for cwd in (self.root, self.root / "s"):
+            with self.subTest(cwd.name):
+                rows = self.replaced(self.run_tool("describe", stdin="".join(f"/{p} | Mine | now\n" for p in self.WORDS), cwd=cwd))
+                self.assertEqual(len(rows), len(self.WORDS))
+                self.assertNotEqual(self.index(), page)
+                self.assertNotIn("person", self.back(rows, cwd))  # from s, a.txt alone would be another file
+                self.assertEqual(self.index(), page)
+        self.assertEqual(len(self.replaced(self.run_tool("describe", stdin="".join(f"{p} | Mine\n" for p in self.WORDS)))), len(self.WORDS))  # told again
+
+    def test_no_other_words_become_theirs(self):
+        self.put("a.txt", "one"), self.put("b.txt", "two"), self.put("s/c.txt"), self.run_tool("init"), self.write({"a.txt": "* [Lease](a.txt) - ask Bob", "s/": "* [s](s/) - My papers"})
+        self.run_tool("describe", stdin="a.txt | Mine\ns | Mine\nb.txt | Lease | ask Bob")
+        for a, s in (("Lease", "My paper"), ("Lease | ask bob", "my papers"), ("Lease; ask Bob", "My papers | too"), ("ask Bob | Lease", "s | My papers")):
+            self.assertNotIn("person", self.run_tool("describe", stdin=f"a.txt | {a}\ns | {s}\nb.txt | Lease | ask Bob"))
+        self.assertNotIn("person", self.run_tool("describe", stdin="a.txt | X\ns | X\nb.txt | X"))
+        self.run_tool("describe", stdin="a.txt | Lease | ask Bob\ns | My papers")
+        self.assertEqual(self.replaced(self.run_tool("describe", stdin="a.txt | X\ns | X\nb.txt | X")), ['folders describe -- "a.txt" "Lease" "ask Bob"', 'folders describe -- "s/" "My papers"'])
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "needs a shell")
+    def test_a_row_that_is_pasted_runs_nothing(self):
+        """An agent may paste it into a shell as it stands. There `|` starts a command, whatever follows it."""
+        words = ["touch RAN", "$(touch RAN)", "`touch RAN`", "x; touch RAN", "x & touch RAN", "x > RAN", "x \\", "it's; touch RAN", '"; touch RAN; "', "<(touch RAN)", "!!"]
+        for i in range(len(words)):
+            self.put(f"{i}.txt", f"text {i}")
+        self.run_tool("init"), self.write({f"{i}.txt": f"* [{w}]({i}.txt) - {w}" for i, w in enumerate(words)})
+        rows = self.replaced(self.run_tool("describe", stdin="".join(f"{i}.txt | Mine\n" for i in range(len(words)))))
+        self.assertEqual(len(rows), len(words))
+        for sh in filter(shutil.which, ("sh", "bash", "zsh")):
+            for i, one in enumerate(rows):
+                out = subprocess.run([sh, "-c", f"folders() {{ printf '%s\\n' \"$@\"; }}\n{one}"], cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(out.stdout.splitlines(), ["describe", "--", f"{i}.txt", words[i], words[i]], (sh, one))
+        self.assertFalse((self.root / "RAN").exists())
+
+    def test_only_spaces_and_signs_that_nobody_sees_may_differ(self):
+        self.put("a.txt", "one"), self.run_tool("init"), self.write({"a.txt": "* [Lease\u202f2025](a.txt) - ask\u200b Bob"})
+        page = self.index()
+        self.run_tool("describe", "a.txt", "Mine"), self.run_tool("describe", "a.txt", " Lease  2025", "ask Bob\u202e")
+        self.assertEqual(self.index(), page)
+        self.assertIn("person", self.run_tool("describe", "a.txt", "Mine"))
+
+    def test_words_that_are_only_confirmed_stay_theirs(self):
+        self.put("a.txt", "one"), self.run_tool("init"), self.write({"a.txt": "* [Lease](a.txt) - ask Bob"}), self.put("a.txt", "one more")
+        self.assertIn("a.txt", self.run_tool("check"))
+        self.assertNotIn("person", self.run_tool("describe", "a.txt", "Lease", "ask Bob"))
+        self.assertNotIn("(changed since described)", self.index())
+        self.assertIn("person", self.run_tool("describe", "a.txt", "Mine"))
+
+    def test_put_back_in_the_same_go(self):
+        self.put("a.txt", "one"), self.run_tool("init"), self.write({"a.txt": "* [Lease](a.txt) - ask Bob"})
+        self.assertNotIn("person", self.run_tool("describe", stdin="a.txt | Mine\na.txt | Lease | ask Bob"))
+        self.assertIn("person", self.run_tool("describe", "a.txt", "Mine"))
+
+    def test_words_go_with_what_moves(self):
+        self.put("a.txt", "one"), self.put("s/c.txt", "three"), self.run_tool("init"), self.write({"a.txt": "* [Lease](a.txt) - ask Bob", "s/": "* [s](s/) - My papers"})
+        self.run_tool("describe", stdin="a.txt | Mine\ns | Mine")
+        self.move("a.txt", "b.txt"), self.move("s/c.txt", "t/c.txt"), (self.root / "s/index.md").unlink(), (self.root / "s").rmdir(), self.run_tool("update")
+        self.run_tool("describe", stdin="b.txt | Lease | ask Bob\nt | My papers")
+        self.assertEqual(self.replaced(self.run_tool("describe", stdin="b.txt | X\nt | X")), ['folders describe -- "b.txt" "Lease" "ask Bob"', 'folders describe -- "t/" "My papers"'])
+
+    def test_words_go_with_a_file_that_is_gone_for_a_while(self):
+        """A sync service can take a file away at one update and bring it back somewhere else at a later one."""
+        self.put("a.txt", "one"), self.put("s/c.txt"), self.run_tool("init"), self.write({"a.txt": "* [Lease](a.txt) - ask Bob"}), self.run_tool("describe", "a.txt", "Mine")
+        (self.root / "a.txt").unlink(), self.run_tool("update"), self.run_tool("update"), self.put("s/b.txt", "one"), self.run_tool("update")
+        self.assertIn("[Mine](b.txt)", self.index("s"))
+        self.run_tool("describe", "s/b.txt", "Lease", "ask Bob")
+        self.assertEqual(self.replaced(self.run_tool("describe", "s/b.txt", "X")), ['folders describe -- "s/b.txt" "Lease" "ask Bob"'])
+
+    def test_the_records_work_without_the_replaced_words_and_with_odd_ones(self):
+        self.put("a.txt", "one"), self.run_tool("init"), self.write({"a.txt": "* [Lease](a.txt) - ask Bob"}), self.run_tool("describe", "a.txt", "Mine")
+        state, f = self.state(), self.root / ".archiver/state.json.gz"
+        self.assertEqual(state.pop("theirs"), {"a.txt": ["Lease", "ask Bob"]})
+        f.write_bytes(gzip.compress(json.dumps(state).encode()))  # as earlier versions leave them
+        self.assertIn("Up to date", self.run_tool("update"))
+        for odd in (7, {"a.txt": "Lease"}, {"a.txt": ["Lease"]}, {"a.txt": ["Lease", 7]}):
+            f.write_bytes(gzip.compress(json.dumps({**state, "theirs": odd}).encode()))
+            self.assertIn("damaged", self.run_tool("update"))
 
     def test_undo_all_says_where_it_took_them_out(self):
         self.put("a.txt"), self.put("s/b.txt"), self.run_tool("init"), self.subjects("* mine")
@@ -2276,6 +2594,53 @@ class PeoplesWords(Case):
         self.assertIn("by an agent in index.md, AGENTS.md\n", self.run_tool("undo", "--all"))
         self.run_tool("init")
         self.assertNotIn("Also removed", self.run_tool("undo", "--all"))
+
+
+class RenamedFolders(Case):
+    """What a folder is for goes with it. A new folder with the old name is another one."""
+    def house(self, *files):
+        for p in files or ("House/x.txt", "House/y.txt"):
+            self.put(p, f"text of {p}")
+        self.put("top.txt"), self.run_tool("init"), self.run_tool("describe", "House", "Papers of the old house")
+
+    def purposes(self):
+        return dict(re.findall(r"(?m)^\* \[.*?\]\((\w+)/\) - (.*)$", self.index()))
+
+    def test_a_new_one_with_the_old_name_does_not_get_it(self):
+        for when in ("later", "at once"):
+            for files in ("House/x.txt", "House/y.txt"), ("House/2024/x.txt", "House/2025/y.txt"):  # or only folders in it
+                with self.subTest(when, files=files):
+                    self.setUp()  # an empty folder for each
+                    self.house(*files), self.move("House", "Home")
+                    if when == "later":
+                        self.run_tool("update")
+                    self.put("House/new.txt", "new"), self.run_tool("update")
+                    self.assertEqual(self.purposes(), {"Home": "Papers of the old house", "House": "1 file"})
+
+    def test_nor_is_a_person_said_to_have_written_about_it(self):
+        self.house(), (self.root / "index.md").write_text(self.index().replace("Papers of the old house", "My papers"), "utf-8"), self.run_tool("update")
+        self.move("House", "Home"), self.run_tool("update"), self.put("House/new.txt", "new"), self.run_tool("update")
+        self.assertNotIn("person", self.run_tool("describe", "House", "The new house"))
+        self.assertIn('describe -- "Home/" "My papers"', self.run_tool("describe", "Home", "Mine"))
+
+    def test_replaced_words_go_with_it_too(self):
+        self.house(), (self.root / "index.md").write_text(self.index().replace("Papers of the old house", "My papers"), "utf-8"), self.run_tool("describe", "House", "Mine")
+        self.move("House", "Home"), self.put("House/new.txt", "new"), self.run_tool("update")
+        self.assertEqual(self.state()["theirs"], {"Home/": ["My papers", ""]})
+
+    def test_a_file_that_went_elsewhere_does_not_take_it_along(self):
+        self.house("House/a.txt", "House/x.txt", "House/y.txt"), self.move("House/a.txt", "Archive/a.txt"), self.move("House", "Home"), self.run_tool("update")
+        self.assertEqual(self.purposes(), {"Archive": "1 file", "Home": "Papers of the old house"})
+
+    def test_of_two_renamed_ones_each_keeps_its_own(self):
+        """Also when most files of the first went into the second before that: the index tells which one was which."""
+        self.house("House/x.txt", "House/y.txt", "House/z.txt", "Boat/p.txt"), self.run_tool("describe", "Boat", "Papers of the boat")
+        self.move("House/x.txt", "Boat/x.txt"), self.move("House/y.txt", "Boat/y.txt"), self.move("House", "Home"), self.move("Boat", "Ship"), self.run_tool("update")
+        self.assertEqual(self.purposes(), {"Home": "Papers of the old house", "Ship": "Papers of the boat"})
+
+    def test_it_stays_when_only_the_files_go(self):
+        self.house(), self.move("House/x.txt", "Home/x.txt"), self.move("House/y.txt", "Home/y.txt"), self.run_tool("update")
+        self.assertEqual(self.purposes(), {"Home": "2 files", "House": "Papers of the old house"})
 
 
 class Undo(Case):
@@ -2302,6 +2667,27 @@ class Undo(Case):
         self.assertIn("* [MY OWN](a.txt) - ask Bob\n* [two](b.txt)", self.index())
         self.run_tool("undo", "--all")
         self.assertFalse(f.exists())
+
+
+    def test_brings_back_the_words_that_an_agent_replaced(self):
+        """The daily run puts a person's line back with a mark behind it, and that makes it a line of the agent."""
+        self.put("a.txt", "one"), self.put("b.txt", "two"), self.put("s/c.txt", "three"), self.put("t/d.txt", "four"), self.run_tool("init")
+        f = self.root / "index.md"
+        f.write_text(self.index().replace("[one](a.txt)", "[MY OWN](a.txt) - ask Bob").replace("(s/) - 1 file", "(s/) - My papers").replace("(t/) - 1 file", "(t/) - My trips"), "utf-8")
+        self.run_tool("describe", stdin="a.txt | MY OWN | ask Bob (unconfirmed)\ns | My papers (unconfirmed)\nb.txt | Described\nt | Travel")
+        f.write_text(self.index().replace("(t/) - Travel", "(t/) - My old trips"), "utf-8")  # typed again later
+        self.assertIn("Kept, because something was written in them by hand or by an agent: index.md\n", self.run_tool("undo"))
+        self.assertEqual(self.index().partition(MARK)[2], "\n# Folders\n\n* [s](s/) - My papers\n* [t](t/) - My old trips\n\n# Files\n\n* [MY OWN](a.txt) - ask Bob\n\n")
+
+
+    def test_replaced_words_about_a_file_that_changed_say_so(self):
+        for n in "abc":
+            self.put(f"{n}.txt", n)
+        self.run_tool("init")
+        f = self.root / "index.md"
+        f.write_text(re.sub(r"\[(\w)\]", r"[My \1]", self.index()).replace("(a.txt)", "(a.txt) - ask Bob"), "utf-8")
+        self.run_tool("describe", stdin="a.txt | Lease\nb.txt | Plan\nc.txt | List"), self.put("a.txt", "ended"), self.put("b.txt", "late"), self.run_tool("undo")
+        self.assertIn("* [My a](a.txt) - ask Bob (changed since described)\n* [My b](b.txt) - (changed since described)\n* [My c](c.txt)\n", self.index())
 
 
 class Advice(Case):

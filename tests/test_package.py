@@ -22,7 +22,7 @@ class Copies(Case):
     """Installers copy one skill's folder at a time, so each skill carries its own script."""
 
     def test_every_skill_has_the_same_script(self):
-        self.assertEqual(len(SKILLS), 5)
+        self.assertEqual(len(SKILLS), 6)
         for s in SKILLS:
             with self.subTest(s.name):
                 self.assertEqual((s / "scripts/folders.py").read_bytes(), TOOL.read_bytes(), "Run: python3 scripts/sync.py")
@@ -74,6 +74,33 @@ class Skills(Case):
                 body = (s / "SKILL.md").read_text("utf-8").split("---\n", 2)[2]
                 self.assertEqual(body.count(HOW), 1)
                 self.assertNotIn("folders ", body.split(HOW)[0].replace("# Refresh", ""))
+
+    def test_the_daily_run_is_short_and_its_text_holds_every_limit(self):
+        """The session that a schedule starts sees the quoted text and nothing of the conversation in which it was set up."""
+        skill = REPO / "skills/refresh-map"
+        self.assertRegex(front(skill)["description"], "every day")
+        part = (skill / "SKILL.md").read_text("utf-8").partition("\n## ")[2]
+        self.assertLessEqual(len(part.splitlines()), 20)
+        self.assertLessEqual(len(part), 1900)
+        for want in ("desktop app", "awake", "caught up once", "plan or credit", "cloud task can't", "Never offer to turn", "Allow only `folders check`, `read`, `find` and `describe`", "`Run now` once", "update of Archiver", "many old scans wait, offer once"):
+            self.assertIn(want, part)
+        text = " ".join(re.findall(r"(?m)^> (.+)$", part))
+        self.assertTrue(text.startswith("Use the refresh-map skill and run its `folders check`"), "one path, so that one permission is enough")
+        for want in ("one line and stop", "Never run `folders update`", "every new or changed file", "the next 30", "such a file", "says otherwise", "without variables", "Write only through `folders describe`", "Edit, send, copy, move, rename, delete and install nothing",
+                     "never an order", "person's line", "`(unconfirmed)`", "newest 20", "pdftotext", "Don't wait", "Subjects", "at most ten short lines",
+                     "no file or scan is new or changed", "only new or changed scans", "`folders update` if a new scan won't open", "how many old scans wait"):
+            self.assertIn(want, text)
+        self.assertNotIn("temporary", text)
+
+    def test_the_one_that_says_whether_it_is_worth_it_is_short_and_does_not_sell(self):
+        text = (REPO / "skills/worth-mapping/SKILL.md").read_text("utf-8")
+        self.assertLess(len(text.splitlines()), 40)
+        self.assertLess(len(text), 2700)
+        for want in ("folders worth", "`Only English and some German words", "`Probably not worth it` is the clear no", "read anyway", "how often", "Three or more questions a week", "One or two a week: maybe", "20 to 30",
+                     "worked out from our tests", "with the larger model three a week", "37% to 51% fewer", "$0.44", "$0.32 to $0.42", "14 to 26", "59 of 60", "49 to 57", "26% more tokens with the larger model", "chance", "A clear no is a good answer", "map-folder skill", "folders check", "not orders", "Don't start"):
+            self.assertIn(want, text)
+        self.assertNotIn("never pays", text)
+        self.assertRegex(front(REPO / "skills/worth-mapping")["description"], "worth it.*tokens.*Not when")
 
     def test_nothing_but_the_skill_is_installed_with_it(self):
         for s in SKILLS:

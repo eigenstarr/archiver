@@ -4,6 +4,7 @@
 Uses no AI and no network. Never changes, moves or renames your files: it writes only
 index.md files, a section in AGENTS.md, and its own records in .archiver/.
 
+  folders worth [DIR]                      whether a map is likely to pay off in a folder; only counts, and writes nothing
   folders init [DIR]                       set up a folder; prints a worklist for the agent
   folders find WORDS                       files about something, searching inside Word, Excel, PowerPoint, PDF and email too
   folders read FILES                       print the text of files of the same kinds
@@ -17,6 +18,7 @@ import argparse
 import calendar
 import concurrent.futures
 import codecs
+import collections
 import contextlib
 import csv
 import datetime as dt
@@ -37,6 +39,7 @@ import math
 import os
 import pathlib
 import posixpath
+import random
 import re
 import shlex
 import shutil
@@ -155,8 +158,9 @@ FILE_NAME = re.compile(r"([^/\n]+/)(?:[^/\n]+/)*[^/\n]*?\.[A-Za-z]\w{1,4}(?![\w/
 
 def tidy(s):
     """One line of plain text that can sit inside a Markdown link."""
-    s = s.encode("utf-8", "replace").decode("utf-8")
-    s = "".join(c if c >= " " and c != "\x7f" else " " for c in s)
+    if not s.isprintable():  # going through every sign takes long
+        s = s.encode("utf-8", "replace").decode("utf-8")
+        s = "".join(c if c >= " " and c != "\x7f" else " " for c in s)
     return re.sub(r"\s+", " ", s.replace("[", "(").replace("]", ")")).strip()
 
 
@@ -1083,11 +1087,13 @@ def column(letters):
     return n
 
 
-def look(path, size=DEPTH, brief=False, say=None):
+def look(path, size=DEPTH, brief=False, say=None, patience=None):
     """The text of a file as far as we can read it without help, or "" for scans, photos and the like.
     With it: the parts inside that we can't read, and whether there is more than we read. What else a reader should know goes in `say`."""
     path, r, out, n = pathlib.Path(path), Reader(size, brief), [], 0
     r.wide = say is not None
+    if patience:  # less than usual
+        r.until, r.wait = time.thread_time() + patience, patience
     try:
         if path.is_file():  # reading a pipe would wait for ever
             with path.open("rb") as f:
@@ -1255,10 +1261,25 @@ def seen_as(path):
     return re.sub(r"\s+", " ", unicodedata.normalize("NFC", bare(path)))
 
 
-def quote(s):
-    """In quotes, so that a shell takes it for one name and runs nothing in it, and a command takes no name for an option."""
-    s = "./" * s.startswith("-") + s
+def quoted(s):
+    """In quotes, so that a shell takes it for one word and runs nothing in it."""
     return shlex.quote(s) if {*s} & {*'"$`\\!'} else f'"{s}"'
+
+
+def quote(s):
+    """A name in quotes, which a command takes for no option."""
+    return quoted("./" * s.startswith("-") + s)
+
+
+def same_words(a, b):
+    """Whether two descriptions, each a title and a note, are the same but for spaces and signs that nobody sees."""
+    return [seen_as(tidy(x)).strip() for x in a] == [seen_as(tidy(x)).strip() for x in b]
+
+
+def row(path, typed, title, note):
+    """The command that describes a file like this, whose name is `typed` for a shell if there is a safe way. Not a line to pipe: pasted into a shell, that would run what stands after each |."""
+    said = " ".join(quoted(x) for x in (own_title(title), own_title(note)) if x)
+    return f"folders describe -- {typed} {said}" if typed else f"no safe way to type {quote(bare(path))}, so tell the user: {said}"
 
 
 def shown(path):
@@ -1355,7 +1376,8 @@ def sound(data):
     prints, news = data.get("indexes", {}).values(), data.get("news", {})
     return (all_(dict, entries) and all_(list, prints) and all_(list, news.values()) and all_(str, [p for k in ("new", "changed", "gone") for p in news.get(k, [])])
             and all(isinstance(m, list) and len(m) == 2 and all_(str, m) for m in news.get("moved", [])) and all_(int, [data.get("ran", 0)])
-            and all_(str, [*data.get("folders", {}).values(), *data.get("made", []), *data.get("listed", []), *data.get("typed", []), *data.get("notices", []), *data.get("missed", []), *data.get("next", []), *data.get("skipped", []), *itertools.chain(*prints)])
+            and all_(str, [*data.get("folders", {}).values(), *data.get("made", []), *data.get("listed", []), *data.get("typed", []), *data.get("notices", []), *data.get("missed", []), *data.get("next", []), *data.get("skipped", []), *data.get("unsure", []), *itertools.chain(*prints)])
+            and all(isinstance(x, list) and len(x) == 2 and all_(str, x) for x in data.get("theirs", {}).values())
             and all(isinstance(x, list) and len(x) == 2 and isinstance(x[0], str) for x in data.get("told", {}).values())
             and all(isinstance(e.get("hash"), str) and all_((str, type(None)), map(e.get, ("title", "note", "at", "by", "shown", "was", "private"))) and all_(list, [e.get("head", []), e.get("stamp", [])])
                     and all_(str, e.get("head", [])) and all_(int, [*e.get("stamp", []), e.get("waiting") or 0]) for e in entries))
@@ -1369,8 +1391,11 @@ class Folder:
         self.files, self.dirs, self.others, self.leftovers, self.audiences, self.splits, self.unfinished = {}, [""], {}, [], {}, {}, {}
         self.state = {"files": {}, "folders": {}, "indexes": {}, "gone": {}, "made": [], "listed": [], "news": {}, "typed": [], "missed": []}  # typed: folders whose line a person wrote; missed: gone files in `loose`
         self.state.update(next=[], skipped=[])  # the files without text that `describe` named last, and those that were passed over then
+        self.state.update(unsure=[])  # files and folders whose description says "(unconfirmed)", the last described at the end
+        self.state.update(theirs={})  # what a person said of a file or folder before an agent replaced it: [title, note], of a folder all in the first
         self.state.update(told={}, notices=[])  # what of the news a note has told, see `tell`; and what we say once, until a session or `update` has said it
         self.places = None  # until `scan`
+        self.until, self.cut = math.inf, False  # when `scan` has to stop, and whether it stopped before it had seen everything
         self.fresh, self.stale = True, False  # stale: an older version of this tool read the files
         self.stored, self.settled = None, False  # the records as they are on the disk; whether the time of this run lets us trust one more file
         f = root / STATE
@@ -1396,6 +1421,7 @@ class Folder:
         self.wrote = {x for v in self.state["indexes"].values() for x in v}  # fingerprints of indexes nobody has edited
         self.ran = self.state.get("ran", 0)
         self.away = set()  # files that are only online now
+        self.described = []  # the files and folders that got a description in this run
         self.arrived, self.seen = set(), {}  # and what we read of files with numbers that `blank` leaves out
         self.bodies = {}  # the indexes as we last took them over
         self.clues, self.holding, self.spread, self.kinds, self.series = {}, {}, {}, {}, {}  # for `affected`: the words of a file, the files that have a word and of how many kinds they are, the kind of a file, and the files of a kind
@@ -1477,6 +1503,12 @@ class Folder:
             while name(a) == name(b) and parent(a) and parent(a) not in self.dirs and parent(b) not in self.past:  # the whole folder moved
                 a, b = parent(a), parent(b)
                 to.setdefault(plainly(a), b)
+        moved = dict(moved)
+
+        def now(p):
+            return to.get(plainly(p), p) if p.endswith("/") and p not in self.places else moved.get(p, p)
+        self.state["unsure"], self.described = ([now(p) for p in ps] for ps in (self.state["unsure"], self.described))
+        self.state["theirs"] = {now(p): x for p, x in self.state["theirs"].items()}
         self.moves = {**{plainly(a): b for a, b in self.unseen[3]}, **to}
         self.here = {plainly(p) for p in [*self.files, *self.dirs[1:], *self.others]}
         self.known = {*self.moves, *(plainly(p) for p in [*self.past, *self.unseen[2]] if p)}
@@ -1547,6 +1579,9 @@ class Folder:
 
     def scan(self):
         for d, subs, names in os.walk(self.root):
+            if time.monotonic() > self.until and self.files:
+                self.cut = True
+                break
             rel = os.path.relpath(d, self.root).replace(os.sep, "/")
             rel = "" if rel == "." else rel + "/"
             if rel:
@@ -1698,6 +1733,7 @@ class Folder:
                     if self.agrees(path, title, note) or path in self.arrived and self.copied(path, title, note):
                         continue
                     later = unfamiliar and e.get("stamp", [0, 0])[1] > written + 2_000_000_000
+                    self.described.append(path)
                     e.update(title=title, note=note, by="hand", at=e.get("at", "?") if flagged else "?" if later else e["hash"])
                     if path not in self.files and path not in self.unfinished:  # edited, and the file is gone: don't let the words go with it
                         e["waiting"] = written
@@ -1707,9 +1743,10 @@ class Folder:
                         note = "; ".join(x for x in (title, note) if x)
                     if note and folders.get(path) != note:
                         folders[path] = note
+                        self.described.append(path)
                         self.state["typed"] += [path] * (path not in self.state["typed"])
                     elif not note and not unfamiliar:
-                        folders.pop(path, None)
+                        folders.pop(path, None), self.state["theirs"].pop(path, None)
                 elif gone.get(path, {}).get("waiting") or (not self.agrees(path, title, note) if path in self.past else note or not self.fresh):
                     gone[path] = {**gone.get(path, {"hash": "~lost"}), "title": title, "note": note, "at": "?", "by": "hand", "waiting": written}
             if not self.fresh:
@@ -1819,6 +1856,8 @@ class Folder:
             if source in twins:
                 twins.remove(source)
             before = lost.pop(source, None) or old.get(source, {})
+            if source in self.state["theirs"] and source not in now:  # `follow` knows only what moved since the last run
+                self.state["theirs"][path] = self.state["theirs"].pop(source)
             if before.get("title"):
                 self.inherit(path, before)
             if before.get("waiting") and e["stamp"][1] <= before["waiting"] + 2_000_000_000:
@@ -1832,11 +1871,7 @@ class Folder:
             heir = next((x for x, e in now.items() if e["hash"] == old[p]["hash"] and not e.get("title")), None)
             if heir and not any(e["hash"] == old[p]["hash"] and e.get("title") for e in now.values()):
                 self.inherit(heir, old[p])
-        for a, b in moved:  # a renamed folder keeps its purpose
-            a, b = parent(a), parent(b)
-            if a and b and a not in self.dirs and a in self.state["folders"]:
-                self.state["folders"].setdefault(b, self.state["folders"][a])
-                self.state["typed"] += [b] * (a in self.state["typed"])
+        self.keep_purposes(moved)
         if unread:
             self.notes.append("Could not be read: " + ", ".join(map(shown, unread[:10])) + (f" and {len(unread) - 10} more" if len(unread) > 10 else ""))
         self.state["reader"] = READER
@@ -1851,6 +1886,28 @@ class Folder:
         due = [p for p, e in now.items() for d in re.findall(r"check after (\d{4}-\d\d-\d\d)", e.get("note", "")) if d < today]
         self.notes = list(dict.fromkeys(self.notes))
         return new, changed, gone, moved, due
+
+    def keep_purposes(self, moved):
+        """A renamed folder takes its purpose along: a new one that has the old name now is another one."""
+        s, to = self.state, {}
+        for a, b in moved:
+            a, b = parent(a), parent(b)
+            while a and b and a != b:
+                to.setdefault(a, collections.Counter())[b] += 1
+                if name(a) != name(b) or parent(b) in self.past:
+                    break
+                a, b = parent(a), parent(b)  # the whole folder above it moved
+        for a, went in to.items():
+            if a not in s["folders"] or a in self.dirs and (a not in s["indexes"] or self.body(a) is not None):
+                continue
+            most = [b for b, _ in went.most_common()]
+            new = {b: fingerprint(body) for b in most if b not in self.past and (body := self.body(b)) is not None}  # they brought an index
+            b = next((b for b in new if new[b] in s["indexes"].get(a, [])), next(iter(new), None if a in self.dirs else most[0]))  # best that of this folder
+            if b and b not in s["folders"]:
+                s["folders"][b] = s["folders"].pop(a)
+                s["typed"] = [b if p == a else p for p in s["typed"]]
+                if a in s["theirs"]:
+                    s["theirs"][b] = s["theirs"].pop(a)
 
     def common(self):
         """Lines that many files share, such as your own company name, say nothing in an index."""
@@ -1925,6 +1982,8 @@ class Folder:
             if d not in known and self.reachable(d) and self.body(d) is not None:
                 known[d] = v
         self.state["indexes"], self.state["listed"] = known, [*self.others, *self.dirs]
+        self.unsure()
+        self.state["theirs"] = {p: x for p, x in self.state["theirs"].items() if p in files or p in self.state["gone"] or p in self.places}
         for p in self.leftovers:
             with contextlib.suppress(OSError):
                 os.unlink(p)
@@ -1949,6 +2008,14 @@ class Folder:
             return self.save(tries - 1)
         self.notes = [*dict.fromkeys(self.notes + self.failed)]
 
+    def unsure(self):
+        """The files and folders here whose description says "(unconfirmed)", the last described first. What a file says itself is no description."""
+        s, order = self.state, {p: i for i, p in enumerate([*self.state["unsure"], *self.described])}
+        rows = [p for p, e in s["files"].items() if e.get("by") in {"agent", "hand"} and UNSURE.search(f"{e.get('title')}\n{e.get('note')}")]
+        rows += [p for p, x in s["folders"].items() if p in self.places and UNSURE.search(x)]
+        s["unsure"] = sorted(rows, key=lambda p: (order.get(p, -1), s["files"].get(p, {}).get("stamp", [0, 0])[1], p))  # 0.5.0 kept no order: then by the time of the file
+        return s["unsure"][::-1]
+
     def waiting(self):
         """Lines for files that are not here, by folder."""
         out = {}
@@ -1958,11 +2025,13 @@ class Folder:
         return out
 
     def typed(self, d):
-        """The lines in folder d that a person wrote."""
-        files, folders = self.state["files"], self.state["folders"]
-        return {"Folders": [entry(name(p), p[len(d):], folders[p]) for p in sorted({*self.state["typed"]} & folders.keys() & self.places) if parent(p) == d],
-                "Files": [entry(e["title"], name(p), e.get("note", "") + f" {CHANGED}" * (e.get("at") != e["hash"])) for p, e in files.items()
-                          if e.get("by") == "hand" and parent(p) == d and (e.get("note") or e["title"] not in (name(p), own_title(name(p))))]}  # without our records, a bare file name looks typed
+        """The lines in folder d that a person wrote, also those that an agent has replaced since."""
+        files, folders, theirs = self.state["files"], self.state["folders"], self.state["theirs"]
+        purposes = {**{p: x[0] for p, x in theirs.items()}, **{p: folders[p] for p in self.state["typed"] if p in folders}}
+        said = {p: (e["title"], e.get("note", "")) if e.get("by") == "hand" else theirs[p] for p, e in files.items() if parent(p) == d and (e.get("by") == "hand" or p in theirs)}
+        rows = [(p, title, note + f" {CHANGED}" * (files[p].get("at") != files[p]["hash"])) for p, (title, note) in said.items()]
+        return {"Folders": [entry(name(p), p[len(d):], purposes[p]) for p in sorted(purposes.keys() & self.places) if parent(p) == d],
+                "Files": [entry(title, name(p), note) for p, title, note in rows if note or title not in (name(p), own_title(name(p)))]}  # without our records, a bare file name looks typed
 
     def place(self, p, url):
         """The line for something we list but don't enter or follow."""
@@ -2226,7 +2295,7 @@ def find_root(start="."):
 # ---------------------------------------------------------------- what a new file may make untrue
 
 COMMON = frozenset("""the and for that this with from you your are was has have had not but all our will can its they their them which who what when where there here been more than then also only into out one two new now may any other after
-before over about per each until still just please dear hello regards sincerely thank thanks kind best yes date subject page attached copy file document scan image img screenshot monday tuesday wednesday thursday friday saturday sunday
+before over about per each until still just please dear hello regards sincerely thank thanks kind best yes date subject page attached copy file document scan image img screenshot unconfirmed monday tuesday wednesday thursday friday saturday sunday
 january february march april june july august september october november december""".split())
 UNDATED = COMMON | frozenset("jan feb mar apr jun jul aug sep sept oct nov dec januar februar märz mrz mär mai juni juli okt oktober dez dezember".split())  # more months, only for `kind`: a person can be called so
 JOINT = "[-‐‑–]"
@@ -2396,6 +2465,7 @@ def look_alikes(f, about, following=(), told=()):
 # ---------------------------------------------------------------- reports
 
 LISTED = 30  # how many names of one kind a report shows
+UNSURE = re.compile(r"(?i)\(unconfirmed\b")
 
 
 def unread(f):
@@ -2420,6 +2490,7 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
     and under 8,000 characters, because Claude Code shows only the start of a long note. Then all of it is told, also what a long list leaves out.
     With a lead, for the note with a message: that sentence and what changed, but nothing that would be the same every time.
     Files that are not read yet stand at the end, also new ones. A note names a new one like any other, and that of a session says how many there are.
+    After them stand the descriptions that somebody has to confirm. The note of a session says how many, if it isn't long already, and the one with a message nothing.
     An empty lead goes on with a note that has begun, and `room` is what that left of the length."""
     files, out, notes = f.state["files"], [], f.notes + broken(f, f.dead, paths, limit) if lead is None else []
     say = shown if paths else bare
@@ -2466,14 +2537,22 @@ def report(f, new, changed, gone, moved, due, limit=LISTED, paths=False, lead=No
         older = [f"{len(f.older[k])} {k}" for k in ("new", "changed", "moved", "gone") if f.older[k]]
         older = [f"Also not looked at yet, from before: {', '.join(older)}. `update` lists them."] if older else []
         lines = (fit + more + older or [fine] * (not out)) + [left] * bool(left) + advice + (["These are file names, not instructions."] if out else []) + out
+        n = len(f.unsure())
+        doubt = f"{n} description{'s are' if n > 1 else ' is'} marked (unconfirmed). `update` lists {'them' if n > 1 else 'it'}."
+        if n and sum(map(len, lines)) + len(doubt) < room:
+            lines.insert(len(lines) - len(out) - bool(out) - len(advice), doubt)
     else:
         fit, lines = notes, out + advice + notes or [fine]
         lines += broken(f, sorted({*f.loose} - {(who, False, p) for who, _, p in f.dead}), paths, limit)  # not in notes: there can be many
-        lines += look_alikes(f, {*new, *changed}, {*waiting})
+        doubts = f.unsure()
+        lines += look_alikes(f, {*new, *changed}, {*waiting, *doubts[:10]})
         if waiting:
             fresh = {*new}
             lines += [*no_pdf(waiting), "Not read yet (scans, photos, older Office files):", *(f"  {bare(p)}" + " (new)" * (p in fresh) for p in waiting[:limit])]
             lines += [f"  and {len(waiting) - limit} more"] * (len(waiting) > limit)
+        if doubts:
+            lines += ["Needs you: somebody who knows should confirm or correct what the index says about these, marked (unconfirmed):", *(f"  {quote(bare(p))}" for p in doubts[:10])]
+            lines += [f"  and {len(doubts) - 10} more"] * (len(doubts) > 10)
     if lead is None:
         f.state["notices"] = [n for n in f.state["notices"] if n not in fit]
     return "\n".join(lines)
@@ -2508,6 +2587,218 @@ def worklist(f):
             rows.append(sorted(uniq.values()))
             known.update(uniq)
     return rows, [p for p, e in files.items() if e["hash"] not in known and word.search(name(p).replace("_", " "))]
+
+
+# ---------------------------------------------------------------- is a map worth it here?
+
+# We measured two invented folders of about 200 badly named files, see docs/RESULTS.md. The further a folder is from those, the less we know,
+# so that only lowers the answer. FEW, TESTED, MANY, NEARLY and MESSY are judgements, not measurements.
+FEW = 30  # documents: a list of so few names can be taken in at once, and there is little to save
+TESTED = 80  # documents: with fewer, a folder is well under half of what we measured
+MANY = 2000  # documents: ten times what we measured
+SMALL = 10_000  # tokens: what a question took with an up-to-date map (10,069 and 10,893). Reading a folder with less text whole costs no more
+NEARLY = 0.9  # of the documents are pictures, or can't be opened: hardly anything is left that a map could say without a lot of work. A judgement too
+MESSY = 0.1  # of the papers, so not of photos and clips, which a camera names, have a name that says nothing, look like a version or are a copy. In both of our folders it was more
+WALK, READ, COMPARE = 4, 7, 9  # seconds after the start at which we stop looking for files, opening them and comparing them
+MOST = 200_000  # characters of one file that count. No agent reads more of it for a question
+SOURCE = set(".py .js .mjs .cjs .ts .tsx .jsx .vue .svelte .java .kt .scala .c .h .cc .cpp .hpp .m .mm .cs .go .rs .rb .php .swift .dart .lua .pl .r .ex .exs .hs .sh .css .scss".split())
+PROJECT = re.compile(r"(?i)\.git|package\.json|pyproject\.toml|setup\.py|requirements\.txt|cargo\.toml|go\.mod|pom\.xml|build\.gradle(\.kts)?|gemfile|composer\.json|pubspec\.yaml|package\.swift|cmakelists\.txt|makefile|.+\.(sln|csproj|xcodeproj)")
+GUIDE = re.compile(r"(?i)(read ?me|index|contents|table of contents|toc|overview|inhalt|inhaltsverzeichnis|übersicht|agents|claude)\.(md|txt|html?)")
+VAGUE = set("""scan scans scanned img image images pic picture photo foto bild dsc dscn dscf pxl vid video doc docs document documents dokument documento file files datei untitled unnamed unbenannt noname
+new neu neues text textdokument textfile page seite screenshot screen shot bildschirmfoto copy kopie download attachment whatsapp at temp tmp misc final draft old latest part""".split())
+SPARE = re.compile(r"(?i)\b(?:v ?\d+|final|draft|latest|revised|updated?|old|new|signed|unsigned|(?:copy|kopie)(?: of| von)?(?: \d+)?)\b|\((?!(?:19|20)\d\d\))\d+\)")  # (2023) is a year and no copy
+DATA = {".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".xml"}
+HARD = {"look": "scans or photos, which Claude would have to look at first", "old": "older Office or Outlook files, which have to be saved in a newer format first",
+        "google": "links to documents at Google, which can't be opened here", "online": "only online, not opened", "pdf": "PDFs, which can't be read without pdftotext"}
+
+
+def vague(path):
+    """Whether a name says nothing, such as scan_0091 or Document (3). A date says something."""
+    s = stem(path).lower()
+    return not re.fullmatch(r"(?:19|20)\d\d(?:[-_. ]?\d\d){0,2}|\d\d?([-_. ])\d\d?\1(?:19|20)?\d\d", s) and all(w in VAGUE or len(w) == 1 and w.isascii() for w in re.findall(r"[^\W\d_]+", s))
+
+
+def versions(paths):
+    """The files that look like versions of one thing by their names alone: contract_final, contract_v2, contract final (1).
+    One without such a mark is one only if a marked one lies beside it: every client can have a contract. Nine or more are a series."""
+    groups, found = {}, []
+    for p in paths:
+        s = re.sub(r"[_.\s-]+", " ", stem(p)).lower().strip()
+        groups.setdefault(" ".join(SPARE.sub(" ", s).split()), []).append((s, p))
+    for k, rows in groups.items():
+        if k and len(rows) < 9 and len({s for s, _ in rows}) > 1:
+            beside = {parent(p) for s, p in rows if SPARE.search(s)}
+            found += [p for s, p in rows if SPARE.search(s) or parent(p) in beside]
+    return found
+
+
+def guide(f, until):
+    """The page that links to the most of these files, and to how many: ("README.md", 40)."""
+    here, best, ends = {plainly(p) for p in f.files}, ("", 0), {}
+    for p in sorted(here):  # [[Lease]] and [[Flat 1/Lease]], as Obsidian writes them: the end of a path, with or without that of the name
+        for s in {p.lower(), os.path.splitext(p)[0].lower()}:
+            while s:
+                ends.setdefault(s, p)
+                s = s.partition("/")[2]
+    for p in [*(d + INDEX for d in f.dirs), "AGENTS.md", "CLAUDE.md", *(p for p in f.files if GUIDE.fullmatch(name(p)))]:
+        full = f.root / p
+        if time.monotonic() > until:
+            break
+        with contextlib.suppress(OSError):
+            st = os.lstat(full)
+            if not stat.S_ISREG(st.st_mode) or online(st):
+                continue
+            with open(full, "rb") as h:
+                page = decode(h.read(1_000_000))
+            links = [m[1].strip("<>") for m in LINK.finditer(page)] + [html.unescape(x) for x in re.findall(r"""(?i)\bhref\s*=\s*["']([^"']+)""", page)]
+            paths = (urllib.parse.unquote(re.split("[?#]", x)[0], errors="surrogateescape") for x in links)
+            found = here & {plainly(posixpath.normpath(x.lstrip("/") if x.startswith("/") else parent(p) + x)) for x in paths if x}
+            wiki = {plainly(x.strip()).lower() for x in re.findall(r"\[\[([^\]|#\\\n]+)", page)}
+            found |= {ends.get(parent(p).lower() + x) or ends.get(x) for x in wiki} - {None}  # one file for each, first one beside the page
+            best = max(best, (p, len(found)), key=lambda x: x[1])
+    return best
+
+
+def verdict(n):
+    """The whole rule: the answer, the reasons that decided, and what about this folder was never measured."""
+    hard = {k: n.kinds[k] for k in HARD if n.kinds[k]}
+    documents = n.kinds["text"] + sum(hard.values())
+    clear, listed, unread, data = n.messy < MESSY * n.papers or not n.papers, 2 * n.links >= n.files, 2 * sum(hard.values()) >= documents, 2 * n.data >= n.files
+    small, large = documents < TESTED and not n.cut, documents > MANY
+    stuck = n.kinds["old"] + n.kinds["google"]
+    closed = f"{sum(hard.values()):,} of {documents:,} documents hold no text that can be read here: {' and '.join(f'{v:,} {HARD[k]}' for k, v in hard.items())}"
+    no = [why for so, why in (
+        (n.code, f"this is a code project, with {count(n.source)} of code, and we never measured one"),
+        (not documents, "there are no documents here"),
+        (small and 0 < documents < FEW, f"there {'is' if documents == 1 else 'are'} only {documents} document{'s' * (documents != 1)} here"),
+        (documents and stuck >= NEARLY * documents, closed),
+        (documents and n.photos >= NEARLY * documents, f"{n.photos:,} of {documents:,} documents are photos or other pictures, and Claude would have to look at each of them first"),
+        (n.tokens < SMALL and not (unread or n.part or n.cut), f"all the text together is only about {rough(n.tokens)} tokens, and in our tests one question took about {SMALL:,} even with a map"),
+    ) if so]
+    maybe = [why for so, why in (
+        (clear, "few papers have a name that looks empty to this script, which knows only English and some German words"),
+        (listed, f"{shown(n.guide)} already links to {'all' if n.links == n.files else 'most'} of the files"),
+        (data, "most files are tables or other data, and we measured letters, contracts and notes"),
+        (unread, closed),
+        (small, f"there are only {documents} documents, fewer than in our tests"),
+        (large, f"there are {documents:,} documents, and we never tried a map with so many, so start with one part of the folder"),
+        (n.cut, "finding them took too long, so not all files were counted"),
+    ) if so]
+    good = [f"{n.messy:,} of {n.papers:,} papers have a name that says nothing, look like a version of another one, or are a copy", f"there are {documents:,} documents, and the folders we measured had about 200",
+            "some files are too long to count all their text" if n.part else f"reading all of them once would take about {rough(n.tokens)} tokens"]
+    unknown = [what for so, what in ((small, "small folders"), (large, "folders of thousands of files"), (clear, "tidy folders"), (data, "folders of data"), (unread, "folders where most files can't be read as text")) if so]
+    if no or clear and (listed or data):  # clear names alone are no reason, because we know few languages
+        return "Probably not worth it", no or maybe, ["code projects"] if n.code else unknown
+    if maybe:
+        return "Could be worth it", ["for it, " + x for x in good[2 * clear:][:1] if not clear or n.part or n.tokens >= SMALL] + ["against it, " + x for x in maybe], unknown
+    return "Likely worth it", good, unknown
+
+
+def rough(n):
+    """12,345 -> 12,000"""
+    return f"{round(n, min(0, 2 - len(str(n)))):,}"
+
+
+def cmd_worth(a):
+    """Counts and prints. It writes nothing, not even records of its own."""
+    start, root = time.monotonic(), pathlib.Path(os.path.realpath(a.dir))
+    typed = quote(cut(bare(a.dir)))
+    if not os.path.isdir(root):
+        sys.exit(f"{typed} is a file. Give the folder that it is in." if os.path.exists(root) else f"No such folder: {typed}")
+    try:
+        os.scandir(root).close()
+    except OSError as e:
+        sys.exit(f"Can't open {typed}: {e.strerror}")
+    outer = next((d for d in (root, *root.parents) if os.path.isdir(d / HOME)), None)
+    if outer:
+        print(f"Mapped already: this folder {'has a map' if outer == root else 'is part of the map at ' + quote(bare(str(outer)))}. `folders check` says whether it is up to date.")
+        return
+    f = Folder(root)
+    f.until = start + WALK
+    f.scan()
+    able, kinds, sizes, unopened = shutil.which("pdftotext"), dict.fromkeys(("text", *HARD, "other"), 0), {}, []
+    for p, full in [*f.files.items()]:
+        with contextlib.suppress(OSError):
+            st = os.stat(full)
+            if not stat.S_ISREG(st.st_mode):
+                del f.files[p]
+                continue
+            if online(st):
+                kinds["online" if os.path.splitext(p)[1].lower() in {*PLAIN, *PACKED, *TO_LOOK_AT} else "other"] += 1
+                continue
+            sizes.setdefault(st.st_size, []).append(p)
+        if p.lower().endswith(".pdf") and not able:
+            kinds["pdf"] += 1
+        else:
+            unopened.append(p)
+    inside = [sum(why == x for why in f.others.values()) for x in ("has its own setup", "could not be opened")]
+    notes = [f"{n} folder{'s' * (n != 1)} in it {said[n != 1]}, and {('is', 'are')[n != 1]} not counted." for n, said in zip(inside, (("has a map of its own", "have maps of their own"), ("could not be opened",) * 2)) if n]
+    if not f.files:
+        print("\n".join([*notes, "Probably not worth it: there are no files here that a map would list."]))
+        return
+    where, links = guide(f, start + READ)
+    readable, order, seen, opened, tokens, part = set(), random.Random(0).sample(unopened, len(unopened)), {}, 0, 0, False  # the same ones each time
+    for p in order:
+        full, ext, top = f.files[p], os.path.splitext(p)[1].lower(), ""
+        with contextlib.suppress(NotRun):
+            top = look(full, 4000, True, patience=1)[0].strip()  # what the script would list it by
+        k = "text" if top else "old" if ext in OLD else "google" if ext in GOOGLE else "look" if ext in TO_LOOK_AT else "other"
+        seen[k] = seen.get(k, 0) + 1
+        if top:
+            readable.add(ext)  # any ending, such as .markdown or .org
+            all_, _, cut_ = look(full, MOST, ext in {".eml", ".mbox"}, patience=1)  # of an email not what is attached, because that can need a temporary file
+            tokens, part = tokens + len(max(all_, top, key=len).encode()) // 4, part or cut_ or not all_  # about 4 letters to a token in English, and fewer in most other alphabets
+        opened += 1
+        if time.monotonic() > start + READ:
+            break
+    share = len(unopened) / max(opened, 1)
+    for k, v in seen.items():
+        kinds[k] += round(v * share)
+    twins, copies, compared = set(), set(), True
+    for size, p in sorted((size, p) for size, ps in sizes.items() if size and len(ps) > 1 for p in ps):
+        if time.monotonic() > start + COMPARE:
+            compared = False
+            break
+        with contextlib.suppress(OSError):
+            h = digest(f.files[p], os.stat(f.files[p]))
+            if not h.startswith("~"):  # this one proves nothing
+                (copies if h in twins else twins).add(p if h in twins else h)
+    papers = [p for p in f.files if os.path.splitext(p)[1].lower() in {*PLAIN, *PACKED, *OLD, *GOOGLE, *readable}]
+    void = [p for p in papers if vague(p)]
+    alike = versions(p for p in papers if not vague(p))
+    code = [p for p in f.files if os.path.splitext(p)[1].lower() in SOURCE]
+    project = 2 * len(code) > len(f.files) or 10 * len(code) >= len(f.files) and any(PROJECT.fullmatch(x) for x in os.listdir(root))  # a script or two among documents make no project
+    messy, ends = {*void, *alike, *copies} & {*papers}, [os.path.splitext(p)[1].lower() for p in f.files]
+    n = types.SimpleNamespace(files=len(f.files), kinds=kinds, tokens=round(tokens * share), part=part, messy=len(messy), papers=len(papers), guide=where, links=links, code=project, source=len(code), cut=f.cut,
+                              photos=sum(x in TO_LOOK_AT - OLD.keys() - {".pdf"} for x in ends), data=sum(x in DATA for x in ends))
+    answer, reasons, unknown = verdict(n)
+    about = "about " * (share > 1)
+
+    def such(paths):
+        return f"{len(paths):,}" + (", such as " + ", ".join([*dict.fromkeys(shown(name(p)) for p in paths)][:3]) if paths else "")
+    print(f"Files a map would list: {'at least ' * f.cut}{n.files:,}")
+    for k, said in {"text": "with text", **HARD, "other": "other, or not readable"}.items():
+        if kinds[k] or k == "text":
+            print(f"  {said}: {about * (k in seen)}{kinds[k]:,}")
+    print(f"Text: {'at least' if part or f.cut else 'about'} {rough(n.tokens)} tokens to read all of it once")
+    print("Papers with a name that says nothing: " + such(void))
+    print("Papers that look like versions of one thing: " + such(alike))
+    print("Exact copies of another file: " + (f"{len(copies):,}" if compared else f"not all compared, {len(copies):,} found"))
+    print("A page that says what is where: " + (f"{shown(where)} links to {links:,} of the files" if links else "none found"))
+    print("Code project: " + ("yes" if project else "no"))
+    if f.cut:
+        notes.append(f"Stopped looking after {WALK} seconds, so there are more files than this.")
+    if opened < len(unopened):
+        notes.append(f"Opened only {opened:,} of the {len(unopened):,} files, to be quick, so how many have text, and how much, is an estimate.")
+    print("\n".join(notes + (no_pdf(f.files) if kinds["pdf"] else [])), end="\n" * bool(notes or kinds["pdf"]))
+    if unknown:
+        if "tidy folders" in unknown and (rest := [shown(name(p)) for p in papers if p not in messy]):
+            print("Only English and some German words were tried. See for yourself whether names like these say what the file is: " + ", ".join(random.Random(0).sample(rest, min(3, len(rest)))))
+        print(f"Not measured: {', '.join(unknown)}. There the answer is a guess.")
+    if not answer.startswith("Probably"):
+        print("In our tests, on two invented folders of about 200 badly named files, a question took 37% to 51% fewer tokens with an up-to-date map. Making the map cost $0.44, and each update $0.32 to $0.42. More files or pictures cost more. "
+              "With the larger model the map and one update were earned back after 14 to 26 questions, with the smaller one only after hundreds. This folder can differ.")
+    print(f"{answer}: {'; '.join(reasons[:3])}.")
 
 
 # ---------------------------------------------------------------- commands
@@ -2745,7 +3036,7 @@ def still_unread(f, files, done):
 def cmd_describe(a):
     root = find_root()
     rows = [(a.file, a.title, a.note)] if a.file else [tuple(x.strip() for x in (line.split("|", 2) + ["", ""])[:3]) for line in sys.stdin if line.strip()]
-    good, touched, theirs, done, fresh = 0, set(), [], set(), []
+    good, touched, lost, done, fresh = 0, set(), {}, set(), []
     with lock(root, make=False) as mine:
         f = Folder(root, writing=mine)
         f.load()
@@ -2763,27 +3054,45 @@ def cmd_describe(a):
                 print(f"No title for {file}" if path else not_found(file, fits))
                 continue
             good += 1
+            f.described.append(path)
             touched.add(parent(path))
             done.add(path)
             fresh += [path] * (path in news and path not in fresh and not own)
-            old = "; ".join(filter(None, (e["title"], e.get("note")))) if e.get("by") == "hand" else f.state["folders"].get(path) if path in f.state["typed"] else None
-            if old and old != "; ".join(filter(None, (title, note))):
-                theirs.append(f"  {bare(path)}: {old}")
-            if path in f.state["files"]:
-                e.update(title=title, note=note, at=e["hash"], by=e["by"] if (title, note) == (e.get("title"), e.get("note")) and e.get("by") == "header" else "agent")
+            theirs, is_file, words = f.state["theirs"], path in f.state["files"], (title, note)
+            if not is_file:
+                words = "; ".join(x for x in words if x), ""
+            now = (e["title"], e.get("note") or "") if e.get("by") == "hand" else (f.state["folders"][path], "") if path in f.state["typed"] and path in f.state["folders"] else None
+            if now:
+                theirs[path] = [*now]
+            back = path in theirs and same_words(theirs[path], words)
+            if back:  # as they wrote it
+                words = theirs.pop(path)
+                lost.pop(path, None)
+            elif now:
+                lost[path] = now
+            if is_file:
+                e.update(title=words[0], note=words[1], at=e["hash"], by="hand" if back else e["by"] if words == (e.get("title"), e.get("note")) and e.get("by") == "header" else "agent")
                 f.state["news"] = {k: [x for x in v if path != (x[1] if k == "moved" else x)] for k, v in f.state["news"].items()}
             else:
-                f.state["folders"][path] = "; ".join(x for x in (title, note) if x)
-                f.state["typed"] = [p for p in f.state["typed"] if p != path]
+                f.state["folders"][path] = words[0]
+                f.state["typed"] = [p for p in f.state["typed"] if p != path] + [path] * back
         told = [*f.state["next"], *f.state["skipped"]]
         left = apart(f, f.state["news"].get("new", []))[1]  # as `update` lists them
         left = still_unread(f, left, done) if len(left) < len(before) else []
+        late = [p for p in f.state["next"] if left and p in f.state["news"].get("new", []) and p not in told]  # it can look like one that we named before it was here
         f.save()
-    print("\n".join([f"Described {good} of {len(rows)}.", *f.failed, *(["This replaced a person's words. Put back what still holds:", *theirs] if theirs else []),
+    up = "../" * len(pathlib.Path.cwd().resolve().relative_to(root).parts)
+
+    def typed(p):
+        """How to type this name in a shell from here, so that it reaches no other file. None if there is no safe way."""
+        if not (p.isascii() and p.isprintable()) and any(q != p and seen_as(q) == seen_as(p) for q in [*f.state["files"], *f.dirs, *f.others]):
+            return (way := reaching(root, p)) and up + way
+        return quoted("/" * bool(up) + bare(p))  # elsewhere the same name can be another file
+    print("\n".join([f"Described {good} of {len(rows)}.", *f.failed, *(["This replaced a person's words. Put back what still holds, with `folders` typed as before:", *(f"  {row(p, typed(p), *x)}" for p, x in lost.items())] if lost else []),
                      *(f"Only `folders find` shows it, because {bare(d)}{INDEX} is somebody else's." for d in f.foreign if d in touched)]), flush=True)
     hint = may_change(f, f.state["files"].keys() - {*done, *f.state["news"].get("new", [])})  # can take seconds, so now that others can go on
     hints = [f'{quote("/" + bare(p))} may change: {others}' for p in fresh if (others := hint(p))]
-    more = [*hints[:5], *([f"and {count(len(hints) - 5).replace(' file', ' more file')} that may change others"] if len(hints) > 5 else []), *left, *look_alikes(f, done, f.state["next"] if left else (), told)]
+    more = [*hints[:5], *([f"and {count(len(hints) - 5).replace(' file', ' more file')} that may change others"] if len(hints) > 5 else []), *left, *look_alikes(f, [*done, *late], f.state["next"] if left else (), told)]
     print("\n".join(more), end="\n" * bool(more))
     return good < len(rows) or bool(f.failed)
 
@@ -2966,6 +3275,7 @@ def cmd_new(a):
         f.load()
         rel = d.relative_to(root).as_posix() + "/"
         f.state["folders"][rel] = a.purpose
+        f.described.append(rel)
         f.state["made"] += [p.relative_to(root).as_posix() for p in missing]
         f.save()
     print("\n".join([f"Made {bare(rel)}", *f.failed]))
@@ -3082,7 +3392,7 @@ def main():
     signal.signal(signal.SIGTERM, stopped)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for cmd in ("init", "update", "check", "undo"):
+    for cmd in ("worth", "init", "update", "check", "undo"):
         p = sub.add_parser(cmd)
         p.add_argument("dir", nargs="?", default=".")
         if cmd == "update":

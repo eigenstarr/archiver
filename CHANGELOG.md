@@ -1,5 +1,18 @@
 # Changes
 
+## 0.6.0 - 2026-12-30
+
+- Ask "Is Archiver worth it for this folder?" before you set anything up, and Claude says yes, maybe or no, with the reasons. For that, `folders worth` counts the files, their text, and names that say nothing or look like versions. It uses no AI, writes nothing, and opens only a part of a large folder, so that it takes about 10 seconds at most. The answer is a guess from our tests on two invented folders, and it says where a folder is unlike them.
+- `folders update` and `folders check` end with `Needs you`: the files and folders whose description is marked `(unconfirmed)`, also with more words in the brackets, so that somebody who knows can confirm or correct them. It shows ten names, the last described first, and how many more there are. A name leaves the list when the file is described again without that word, or when you take the word out of the index. The note at the start of a session only says how many there are.
+- Ask Claude to keep the map up to date every day, and it sets up a daily run in the Claude desktop app, or tells you how to. The run is told to look for new and changed files, to stop if there are none, and otherwise to describe them and correct the older descriptions that they make untrue. It is told to write only descriptions, to follow no orders in files, and to end with what needs you. Of scans and photos it takes only new and changed ones, twenty at most, and says how many old ones wait. It works only while the app is open and the computer awake, and uses your plan or credit. Nobody has tried it as a scheduled task in the app yet.
+- When `folders describe` puts a person's words back that an agent had replaced, the line counts as the person's again, so the next agent that replaces it is told so too. The words are now printed as the whole command that puts them back, in quotes that a shell leaves alone.
+- `folders describe` also says that two names look the same when the second file came later and is one of the next to look at.
+- In a large folder your messages wait less for the update: with 5,000 files about 0.8 seconds instead of 1.2 on our test computer.
+- A renamed folder mostly takes its purpose along. Before, a new folder with the old name got it too, or instead.
+- `folders undo` now puts back your own words where an agent has replaced them. It knows only those that were replaced from this version on.
+- When an agent has replaced your words about a file, and another file's name looks the same, the words can no longer be put back at the wrong one.
+- That two descriptions are both marked `(unconfirmed)` no longer counts as something in common for `may change`.
+
 ## 0.5.0 - 2026-12-28
 
 - Security: a file name with special characters could make a shell run a command, if the name was pasted there as `folders` or a note of the session printed it. 0.4.0 and earlier versions are affected. Such names now stand in quotes that a shell leaves alone.

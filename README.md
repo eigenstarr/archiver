@@ -2,13 +2,13 @@
 
 Ask Claude something about a folder of documents and it opens file after file to work out which `contract_final` counts. Next session, it does it all again.
 
-Archiver is a Claude Code plugin that puts a list in every folder: what each file is, which one is in force, which one was replaced. Claude reads the list, opens the one or two files that matter, and answers.
+Archiver is a Claude Code plugin that puts a list in every folder: what each file is, which one is in force, which one was replaced. Claude reads the list, opens the one or two files that matter, and answers. It is free, and made for documents, not for code.
 
 <p align="center"><img src="docs/images/clip.gif" alt="Two recorded runs of the same question side by side. In the messy folder the agent takes 9 steps and 23,077 tokens, in the same folder with a map 2 steps and 10,136 tokens. Both answer 250 EUR. The average of ten questions is 20,626 tokens against 10,069." width="600"></p>
 
 ## What you get
 
-You ask Claude to map a folder. A script lists every file by its first words, at no cost, and Claude reads only the confusing ones. Each folder then holds an `index.md` like this one, from an invented accountant's client folder:
+You ask Claude to map a folder. A script lists every file by its first words, at no cost. Claude then reads only the confusing ones and looks at the scans, which uses your Claude plan or credit: $0.44 for about 200 files in our test. Each folder then holds an `index.md` like this one, from an invented client folder:
 
 ```markdown
 # Files
@@ -35,21 +35,23 @@ Claude wrote the first two lines after reading the forms. The script made the th
 
    > Map this folder so you can find things in it.
 
-Archiver needs Python 3.11 or later (the one that comes with a Mac is older), and `pdftotext` (part of Poppler) to read PDFs. If you don't have them, ask Claude to install them.
+Archiver needs Python 3.11 or later (the one that comes with a Mac is older), and `pdftotext` (part of Poppler) to read PDFs. If you don't have them, ask Claude to install them. For a new version, type `claude plugin marketplace update archiver` and then `claude plugin update archiver@archiver` in a terminal.
 
 **Cowork:** Customize > Plugins > Add marketplace, type `eigenstarr/archiver`, then install Archiver from it. Nobody has tested it there yet.
 
-**Codex, Cursor and other agents:** `npx skills add eigenstarr/archiver -g`, which needs Node.js. Claude Code is told about new files with every message. These list new files when they search, so ask them to bring the map up to date now and then.
+**Codex, Cursor and other agents:** `npx skills add eigenstarr/archiver -g`, which needs Node.js. They notice new files only when they search, so ask them to bring the map up to date now and then.
 
 ## What you can ask for
 
 | You say | What Claude does |
 |---|---|
-| "Make sense of this folder" | [Lists everything](skills/map-folder/SKILL.md), and reads only the confusing files, such as three versions of one contract |
+| "Is Archiver worth it for this folder?" | [Counts what is there](skills/worth-mapping/SKILL.md), sets nothing up, and says yes, maybe or no with the reasons |
+| "Make sense of this folder" | [Lists everything](skills/map-folder/SKILL.md), reads the confusing files, such as three versions of one contract, and looks at scans |
 | "What's our current rate for Acme?" | [Searches](skills/find-file/SKILL.md) the lists and the text inside your files, and opens only what decides the answer |
 | "Write that up and save it" | [Picks the place and the name](skills/make-file/SKILL.md), and starts the file with what it is |
 | "Set up a folder for the new client" | [Makes a folder](skills/make-folder/SKILL.md) like its neighbours, with a note on what belongs in it |
 | "Bring the map up to date" | [Reads what is new](skills/refresh-map/SKILL.md), and corrects older lines that it makes untrue |
+| "Keep the map up to date every day" | [Sets up a daily run](skills/refresh-map/SKILL.md) in the Claude desktop app, which ends with what needs you. It works only while the app is open, and nobody has tried it there yet |
 
 ## Is it safe for client files?
 
@@ -66,10 +68,10 @@ Archiver needs Python 3.11 or later (the one that comes with a Mac is older), an
   <img src="docs/images/results-light.png" alt="Tokens per question, larger model. Company folder: Messy folder as it was 20,626; Indexed by the script, no AI 15,593; Mapped then left for 7 weeks 13,094; Mapped and refreshed 10,069; xerj not measured here. Family folder: Messy folder as it was 17,411; Indexed by the script, no AI 21,937; Mapped then left for 7 weeks 14,278; Mapped and refreshed 10,893; xerj words only, agents told to use it 20,462." width="100%">
 </picture>
 
-We asked fresh Claude Code sessions ten questions about each of two invented folders, three times each.
+We asked fresh Claude Code sessions ten questions about each of two invented folders, three times each, with version 0.2.0 and two Claude models, a mid-size one ("larger") and a small one.
 
-- **Less to read.** With an up-to-date map, the larger model used 51% fewer tokens per question in the company folder and 37% fewer in the family folder. It was right as often as before, 59 of 60 times.
-- **It pays off with the larger model.** Mapping about 200 files cost $0.44. You earn that and one refresh back after 14 to 26 questions, but with the smaller model only after hundreds.
+- **Less to read.** With an up-to-date map, the larger model used 51% fewer tokens (the units AI use is counted in) per question in the company folder and 37% fewer in the family folder. It was right as often as before, 59 of 60 times.
+- **It pays off with the larger model.** The map and one update had paid for themselves after 14 to 26 questions. With the smaller model that takes hundreds.
 - **A mistake in the map spreads.** Claude once described a new date as not agreed, though it was, and four of the six answers given with that map were wrong. Check the lines that matter to you, and correct them in the file.
 
 We made the folders and the questions ourselves, so your numbers will differ. The [results page](docs/RESULTS.md) has every number, a comparison with another tool, and what else went badly. Every run behind the numbers above is [in the repository](benchmark/results/two-folders).
@@ -77,15 +79,15 @@ We made the folders and the questions ourselves, so your numbers will differ. Th
 ## What it can read
 
 - **Yes:** Word, Excel, PowerPoint, PDF, OpenDocument, rich text (`.rtf`), emails saved as `.eml` with their attachments, web pages and plain text.
-- **Only by looking:** scans and photos. They stay on a list of files not read yet until Claude has looked at them, which it does when you ask it to bring the map up to date.
+- **Only by looking:** scans and photos. Claude looks at them when it maps the folder or brings the map up to date. Until then they are listed as not read.
 - **No:** files with a password, older Office and Outlook files (`.doc`, `.xls`, `.ppt`, `.msg`), and Google documents that are only links (`.gdoc`). Save them in a newer format first.
 - **Only in part:** charts. Their titles and names are read, but not their figures, and Claude is told so.
 - **Missed without a warning:** pictures inside Office files, and shapes, headers and footers on an Excel sheet.
 
 ## Good to know
 
-- **A map can be out of date.** New files are listed by themselves, by their first words. The script marks a file that has changed since it was described. It can name older files that a new letter may overrule, but that is a guess from the words they share: many of them are still right, and it misses others. Whether an old contract still holds, only Claude can say after reading. For that, ask it to bring the map up to date, and tell it what you know has changed.
-- **Windows is less tried.** The script is tested there, and on Linux and macOS. The plugin has not been tried on Windows yet.
+- **A map can be out of date.** New files are listed by themselves, and a file that has changed since it was described is marked. But a new letter can make the line of an older contract wrong, and the script can only guess which. So ask Claude to bring the map up to date, and tell it what you know has changed.
+- **Windows is less tried.** The script is tested there, but nobody has tried the plugin there yet.
 
 ## Without Claude
 

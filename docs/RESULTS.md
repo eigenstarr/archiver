@@ -1,6 +1,6 @@
 # Results
 
-Version 0.2.0 (93a9d89, b21c2c5), measured on 26 December 2026. Every run behind the tables is in [`benchmark/results/two-folders`](../benchmark/results/two-folders), and those of version 0.1.0 are [beside it](../benchmark/results). Each line is one question to one agent: what it did, what it answered, whether that was right, and what it cost. The questions and keys for the [company](https://github.com/eigenstarr/archiver/tree/v0.3.0/benchmark/unseen) and the [family](https://github.com/eigenstarr/archiver/tree/v0.3.0/benchmark/household) are kept with version 0.3.0, and so is [how to run it again](https://github.com/eigenstarr/archiver/blob/v0.3.0/benchmark/README.md), after `git checkout v0.3.0`. The script was changed once more after the test, in how it ends: on older versions of Python it could crash after its work was done.
+Version 0.2.0 (93a9d89, b21c2c5), measured on 26 December 2026. Every run behind the tables is in [`benchmark/results/two-folders`](../benchmark/results/two-folders), and those of version 0.1.0 are [beside it](../benchmark/results). Each line is one question to one agent: what it did, what it answered, whether that was right, and what it cost. The questions and keys for the [company](https://github.com/eigenstarr/archiver/tree/v0.3.0/benchmark/unseen) and the [family](https://github.com/eigenstarr/archiver/tree/v0.3.0/benchmark/household) are kept with version 0.3.0, and so is [how to run it again](https://github.com/eigenstarr/archiver/blob/v0.3.0/benchmark/README.md), after `git checkout v0.3.0`. Later versions haven't been measured this way.
 
 ## In short
 
@@ -36,7 +36,7 @@ The first picture is about the larger model and the second about the smaller one
 - **"Mapped and refreshed" is our best case.** An agent brought the map up to date after the last change and just before the questions. "Then left for seven weeks" is what you get if nobody does.
 - **Tokens are not the bill.** Here they are the most text an agent had in view at one time, plus what it wrote. The cost is what a question is charged at, and it can move differently. What making the map costs is in neither, see [below](#what-a-map-costs).
 - **A gap of two in 30 right answers can be chance.** The smaller model got 28 of 30 in the messy company folder when we tested version 0.1.0, and 26/30 this time, with nothing of ours in the folder.
-- A minus means less than in the messy folder. How sure all this is, you find [here](#how-sure-is-this).
+- A minus means less than in the messy folder. See [how sure this is](#how-sure-is-this).
 
 ## The company folder
 
@@ -216,7 +216,7 @@ Indexing with the script costs no tokens and no money. An agent that reads the c
 | Family folder | Map it with an agent | 80,457 | $0.44 | 1.2 minutes | none |
 | Family folder | Refresh it after the changes | 74,121 | $0.42 | 1.4 minutes | none |
 
-The larger model made these maps. Each question then costs a little less than in the messy folder, or it doesn't. This is how many questions it takes to earn the map back:
+The larger model made these maps. Each question then costs a little less than in the messy folder. After this many questions the map has paid for itself:
 
 | Paid back after |  | Larger model | Smaller model |
 | --- | --- | --- | --- |
