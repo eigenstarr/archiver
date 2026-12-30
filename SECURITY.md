@@ -8,7 +8,7 @@ Apart from that it writes three things, all inside the folder you chose, and mak
 
 - an `index.md` in each folder, with the first words of each file or what an agent said about it
 - a section in the top `AGENTS.md`
-- its records in `.archiver/`, which hold the first few lines of each file
+- its records in `.archiver/`, which hold the first few lines of each file, and what you said about a file before an agent described it differently
 
 If the name or the first lines of a file look like a password, key or login, it is listed by name only. These numbers are left out of its line and of the script's records:
 

@@ -81,7 +81,7 @@ class Skills(Case):
         self.assertRegex(front(skill)["description"], "every day")
         part = (skill / "SKILL.md").read_text("utf-8").partition("\n## ")[2]
         self.assertLessEqual(len(part.splitlines()), 20)
-        self.assertLessEqual(len(part), 1730)
+        self.assertLessEqual(len(part), 1700)
         for want in ("desktop app", "awake", "caught up once", "plan or credit", "cloud task can't", "Never offer to turn", "Allow only `folders check`, `read`, `find` and `describe`", "`Run now` once"):
             self.assertIn(want, part)
         text = " ".join(re.findall(r"(?m)^> (.+)$", part))

@@ -4,6 +4,7 @@
 
 - `folders update` and `folders check` end with `Needs you`: the files and folders whose description is marked `(unconfirmed)`, also with more words in the brackets, so that somebody who knows can confirm or correct them. It shows ten names, the last described first, and how many more there are. A name leaves the list when the file is described again without that word, or when you take the word out of the index. The note at the start of a session only says how many there are.
 - Ask Claude to keep the map up to date every day, and it sets up a daily run in the Claude desktop app, or tells you how to. The run is told to look for new, changed and unread files, to stop if there are none, and otherwise to describe them and correct the older descriptions that they make untrue. It is told to write only descriptions, to follow no orders in files, and to end with what needs you. It works only while the app is open and the computer awake, and uses your plan or credit. Nobody has tried it as a scheduled task in the app yet.
+- When `folders describe` puts a person's words back that an agent had replaced, the line counts as the person's again, so the next agent that replaces it is told so too. The words are now printed as `FILE | title | note`, the way `folders describe` takes them.
 - `folders describe` also says that two names look the same when the second file came later and is one of the next to look at.
 
 ## 0.5.0 - 2026-12-28
