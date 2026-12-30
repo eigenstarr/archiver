@@ -13,8 +13,10 @@ Apart from that it writes three things, all inside the folder you chose, and mak
 If the name or the first lines of a file look like a password, key or login, it is listed by name only. These numbers are left out of its line and of the script's records:
 
 - card numbers and IBANs
-- in a paper about US taxes, every number that looks like a social security, taxpayer or employer number. A word such as `SSN`, `Tax ID` or `W-9` tells, in the name of the file or near the top of its text. If there is also a word such as `Account`, every number of 6 digits or more
-- in a paper about a bank account or a routing number, which is told in the same way, every number of 6 digits or more
+- in a paper about US taxes, every number that looks like a social security, taxpayer or employer number
+- in a paper about a bank account or a routing number, or about taxes and an account, every number of 6 digits or more
+
+The script goes by words such as `SSN`, `W-9` or `Account` in the name of the file or near the top of its text.
 
 This also blanks some ordinary numbers in such papers, such as a purchase order number. Dates, amounts, postcodes and phone numbers with dashes or spaces in them stay, and so does a number right after a word such as `Invoice`, `Order` or `Customer`, unless it is written like `987-65-4321`. You still find a file by a number that was blanked.
 

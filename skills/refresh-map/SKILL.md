@@ -1,6 +1,6 @@
 ---
 name: refresh-map
-description: Bring folder indexes back in line after files were added, changed, moved or removed, and fix descriptions that are no longer true. Use this when the start-of-session report lists new or changed files, when an index line says "(changed since described)" or turns out to be wrong, after saving several files, when someone says the index or map is out of date, or when they want it kept up to date by itself, every day or while they are away.
+description: Bring folder indexes back in line after files were added, changed, moved or removed, and fix descriptions that are no longer true. Use this when the start-of-session report lists new or changed files, when an index line says "(changed since described)" or turns out to be wrong, after saving several files, when someone asks what is new or says the map is out of date, or when they want it kept up to date by itself, every day or while they are away.
 compatibility: Python 3.11+. pdftotext (Poppler) to read PDFs.
 ---
 

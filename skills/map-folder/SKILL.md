@@ -1,6 +1,6 @@
 ---
 name: map-folder
-description: Set up an existing folder so that agents can find things in it cheaply, by putting an index.md in every folder without moving or changing any file. Use this when someone wants to index, map, organize or "make sense of" a messy folder, shared drive or Documents folder, complains that you read too many files or can't find things, or wants a folder made agent-friendly.
+description: Set up an existing folder so that agents can find things in it cheaply, by putting an index.md in every folder without moving or changing any file. Use this when someone wants to index, map, organize or "make sense of" a messy folder, shared drive or Documents folder, complains that you read too many files or can't find things, wants a folder made agent-friendly, or says "undo the folder map".
 compatibility: Python 3.11+. pdftotext (Poppler) to read PDFs.
 ---
 
