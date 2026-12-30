@@ -1901,7 +1901,8 @@ class Folder:
             if a not in s["folders"] or a in self.dirs and (a not in s["indexes"] or self.body(a) is not None):
                 continue
             most = [b for b, _ in went.most_common()]
-            b = next((b for b in most if b not in self.past and self.body(b) is not None), None if a in self.dirs else most[0])  # its index went with it
+            new = {b: fingerprint(body) for b in most if b not in self.past and (body := self.body(b)) is not None}  # they brought an index
+            b = next((b for b in new if new[b] in s["indexes"].get(a, [])), next(iter(new), None if a in self.dirs else most[0]))  # best that of this folder
             if b and b not in s["folders"]:
                 s["folders"][b] = s["folders"].pop(a)
                 s["typed"] = [b if p == a else p for p in s["typed"]]
@@ -2027,8 +2028,8 @@ class Folder:
         """The lines in folder d that a person wrote, also those that an agent has replaced since."""
         files, folders, theirs = self.state["files"], self.state["folders"], self.state["theirs"]
         purposes = {**{p: x[0] for p, x in theirs.items()}, **{p: folders[p] for p in self.state["typed"] if p in folders}}
-        rows = [(p, e["title"], e.get("note", "") + f" {CHANGED}" * (e.get("at") != e["hash"])) if e.get("by") == "hand" else (p, *theirs[p])
-                for p, e in files.items() if parent(p) == d and (e.get("by") == "hand" or p in theirs)]
+        said = {p: (e["title"], e.get("note", "")) if e.get("by") == "hand" else theirs[p] for p, e in files.items() if parent(p) == d and (e.get("by") == "hand" or p in theirs)}
+        rows = [(p, title, note + f" {CHANGED}" * (files[p].get("at") != files[p]["hash"])) for p, (title, note) in said.items()]
         return {"Folders": [entry(name(p), p[len(d):], purposes[p]) for p in sorted(purposes.keys() & self.places) if parent(p) == d],
                 "Files": [entry(title, name(p), note) for p, title, note in rows if note or title not in (name(p), own_title(name(p)))]}  # without our records, a bare file name looks typed
 

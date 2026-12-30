@@ -2632,6 +2632,12 @@ class RenamedFolders(Case):
         self.house("House/a.txt", "House/x.txt", "House/y.txt"), self.move("House/a.txt", "Archive/a.txt"), self.move("House", "Home"), self.run_tool("update")
         self.assertEqual(self.purposes(), {"Archive": "1 file", "Home": "Papers of the old house"})
 
+    def test_of_two_renamed_ones_each_keeps_its_own(self):
+        """Also when most files of the first went into the second before that: the index tells which one was which."""
+        self.house("House/x.txt", "House/y.txt", "House/z.txt", "Boat/p.txt"), self.run_tool("describe", "Boat", "Papers of the boat")
+        self.move("House/x.txt", "Boat/x.txt"), self.move("House/y.txt", "Boat/y.txt"), self.move("House", "Home"), self.move("Boat", "Ship"), self.run_tool("update")
+        self.assertEqual(self.purposes(), {"Home": "Papers of the old house", "Ship": "Papers of the boat"})
+
     def test_it_stays_when_only_the_files_go(self):
         self.house(), self.move("House/x.txt", "Home/x.txt"), self.move("House/y.txt", "Home/y.txt"), self.run_tool("update")
         self.assertEqual(self.purposes(), {"Home": "2 files", "House": "Papers of the old house"})
@@ -2672,6 +2678,16 @@ class Undo(Case):
         f.write_text(self.index().replace("(t/) - Travel", "(t/) - My old trips"), "utf-8")  # typed again later
         self.assertIn("Kept, because something was written in them by hand or by an agent: index.md\n", self.run_tool("undo"))
         self.assertEqual(self.index().partition(MARK)[2], "\n# Folders\n\n* [s](s/) - My papers\n* [t](t/) - My old trips\n\n# Files\n\n* [MY OWN](a.txt) - ask Bob\n\n")
+
+
+    def test_replaced_words_about_a_file_that_changed_say_so(self):
+        for n in "abc":
+            self.put(f"{n}.txt", n)
+        self.run_tool("init")
+        f = self.root / "index.md"
+        f.write_text(re.sub(r"\[(\w)\]", r"[My \1]", self.index()).replace("(a.txt)", "(a.txt) - ask Bob"), "utf-8")
+        self.run_tool("describe", stdin="a.txt | Lease\nb.txt | Plan\nc.txt | List"), self.put("a.txt", "ended"), self.put("b.txt", "late"), self.run_tool("undo")
+        self.assertIn("* [My a](a.txt) - ask Bob (changed since described)\n* [My b](b.txt) - (changed since described)\n* [My c](c.txt)\n", self.index())
 
 
 class Advice(Case):

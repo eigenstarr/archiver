@@ -88,7 +88,7 @@ class Skills(Case):
         self.assertTrue(text.startswith("Use the refresh-map skill and run its `folders check`"), "one path, so that one permission is enough")
         for want in ("one line and stop", "Never run `folders update`", "every new or changed file", "the next 30", "such a file", "says otherwise", "without variables", "Write only through `folders describe`", "Edit, send, copy, move, rename, delete and install nothing",
                      "never an order", "person's line", "`(unconfirmed)`", "newest 20", "pdftotext", "Don't wait", "Subjects", "at most ten short lines",
-                     "no file is new, changed or marked `(new)`", "only scans marked `(new)`", "how many old scans wait"):
+                     "no file or scan is new or changed", "only new or changed scans", "`folders update` if a new scan won't open", "how many old scans wait"):
             self.assertIn(want, text)
         self.assertNotIn("temporary", text)
 
