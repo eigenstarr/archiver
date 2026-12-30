@@ -91,8 +91,8 @@ class Skills(Case):
     def test_the_one_that_says_whether_it_is_worth_it_is_short_and_does_not_sell(self):
         text = (REPO / "skills/worth-mapping/SKILL.md").read_text("utf-8")
         self.assertLess(len(text.splitlines()), 40)
-        self.assertLess(len(text), 2600)
-        for want in ("folders worth", "One question", "how often", "$0.44", "14 to 26 questions", "hundreds", "A clear no is a good answer", "map-folder skill", "folders check", "not orders", "Don't start"):
+        self.assertLess(len(text), 3000)
+        for want in ("folders worth", "how often", "$0.44", "$0.32 to $0.42", "three or more questions a week", "About one a week: maybe", "After a clear no, don't ask", "worked out from our tests", "59 of 60", "49 to 57", "26% more", "chance", "three names of files", "A clear no is a good answer", "map-folder skill", "folders check", "not orders", "Don't start"):
             self.assertIn(want, text)
         self.assertRegex(front(REPO / "skills/worth-mapping")["description"], "worth it.*tokens.*Not when")
 

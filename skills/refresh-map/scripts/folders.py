@@ -2545,11 +2545,12 @@ def worklist(f):
 # ---------------------------------------------------------------- is a map worth it here?
 
 # We measured two invented folders of about 200 badly named files, see docs/RESULTS.md. The further a folder is from those, the less we know,
-# so that only lowers the answer. FEW, TESTED, MANY and MESSY are judgements, not measurements.
+# so that only lowers the answer. FEW, TESTED, MANY, NEARLY and MESSY are judgements, not measurements.
 FEW = 30  # documents: a list of so few names can be taken in at once, and there is little to save
 TESTED = 80  # documents: with fewer, a folder is well under half of what we measured
 MANY = 2000  # documents: ten times what we measured
 SMALL = 10_000  # tokens: what a question took with an up-to-date map (10,069 and 10,893). Reading a folder with less text whole costs no more
+NEARLY = 0.9  # of the documents are pictures, or can't be opened: hardly anything is left that a map could say without a lot of work. A judgement too
 MESSY = 0.1  # of the files have a name that says nothing, look like a version or are a copy. In both of our folders it was more
 WALK, READ, COMPARE = 4, 7, 9  # seconds after the start at which we stop looking for files, opening them and comparing them
 MOST = 200_000  # characters of one file that count. No agent reads more of it for a question
@@ -2558,7 +2559,10 @@ PROJECT = re.compile(r"(?i)\.git|package\.json|pyproject\.toml|setup\.py|require
 GUIDE = re.compile(r"(?i)(read ?me|index|contents|table of contents|toc|overview|inhalt|inhaltsverzeichnis|übersicht|agents|claude)\.(md|txt|html?)")
 VAGUE = set("""scan scans scanned img image images pic picture photo foto bild dsc dscn dscf pxl vid video doc docs document documents dokument documento file files datei untitled unnamed unbenannt noname
 new neu neues text textdokument textfile page seite screenshot screen shot bildschirmfoto copy kopie download attachment whatsapp at temp tmp misc final draft old latest part""".split())
-SPARE = re.compile(r"(?i)\b(?:v ?\d+|final|draft|latest|revised|updated?|old|new|signed|unsigned|(?:copy|kopie)(?: of| von)?(?: \d+)?)\b|\(\d+\)")
+SPARE = re.compile(r"(?i)\b(?:v ?\d+|final|draft|latest|revised|updated?|old|new|signed|unsigned|(?:copy|kopie)(?: of| von)?(?: \d+)?)\b|\((?!(?:19|20)\d\d\))\d+\)")  # (2023) is a year and no copy
+DATA = {".csv", ".tsv", ".json", ".jsonl", ".ndjson", ".xml"}
+HARD = {"look": "scans or photos, which Claude would have to look at first", "old": "older Office or Outlook files, which have to be saved in a newer format first",
+        "google": "links to documents at Google, which can't be opened here", "online": "only online, not opened", "pdf": "PDFs, which can't be read without pdftotext"}
 
 
 def vague(path):
@@ -2568,12 +2572,13 @@ def vague(path):
 
 
 def versions(paths):
-    """The files that look like versions of one thing by their names alone: contract_final, contract_v2, contract final (1)."""
+    """The files that look like versions of one thing by their names alone: contract_final, contract_v2, contract final (1).
+    Nine or more are a series, such as a paper that every client has, and one that is marked "revised" doesn't make the others versions."""
     groups = {}
     for p in paths:
         s = re.sub(r"[_.\s-]+", " ", stem(p)).lower().strip()
         groups.setdefault(" ".join(SPARE.sub(" ", s).split()), []).append((s, p))
-    return [p for k, rows in groups.items() if k and len({s for s, _ in rows}) > 1 and any(SPARE.search(s) for s, _ in rows) for _, p in rows]
+    return [p for k, rows in groups.items() if k and len(rows) < 9 and len({s for s, _ in rows}) > 1 and any(SPARE.search(s) for s, _ in rows) for _, p in rows]
 
 
 def guide(f, until):
@@ -2591,35 +2596,45 @@ def guide(f, until):
                 page = decode(h.read(1_000_000))
             links = [m[1].strip("<>") for m in LINK.finditer(page)] + [html.unescape(x) for x in re.findall(r"""(?i)\bhref\s*=\s*["']([^"']+)""", page)]
             paths = (urllib.parse.unquote(re.split("[?#]", x)[0], errors="surrogateescape") for x in links)
-            best = max(best, (p, len(here & {plainly(posixpath.normpath(x.lstrip("/") if x.startswith("/") else parent(p) + x)) for x in paths if x})), key=lambda x: x[1])
+            found = here & {plainly(posixpath.normpath(x.lstrip("/") if x.startswith("/") else parent(p) + x)) for x in paths if x}
+            if wiki := {plainly(name(x.strip())).lower() for x in re.findall(r"\[\[([^\]|#\n]+)", page)}:  # [[Lease]], as Obsidian writes it: the name of a file, with or without its ending
+                found |= {x for x in here if {name(x).lower(), stem(x).lower()} & wiki}
+            best = max(best, (p, len(found)), key=lambda x: x[1])
     return best
 
 
 def verdict(n):
     """The whole rule: the answer, the reasons that decided, and what about this folder was never measured."""
-    documents = n.text + n.look + n.closed
-    clear, listed, unread = n.messy < MESSY * n.files, 2 * n.links >= n.files, 2 * (n.look + n.closed) >= documents
-    small, large = documents < TESTED and not n.cut, documents > MANY or n.cut  # cut: there are more than we counted
+    hard = {k: n.kinds[k] for k in HARD if n.kinds[k]}
+    documents = n.kinds["text"] + sum(hard.values())
+    clear, listed, unread, data = n.messy < MESSY * n.files, 2 * n.links >= n.files, 2 * sum(hard.values()) >= documents, 2 * n.data >= n.files
+    small, large = documents < TESTED and not n.cut, documents > MANY
+    stuck = n.kinds["old"] + n.kinds["google"]
+    closed = f"{sum(hard.values()):,} of {documents:,} documents hold no text that can be read here: {' and '.join(f'{v:,} {HARD[k]}' for k, v in hard.items())}"
     no = [why for so, why in (
         (n.code, f"this is a code project, with {count(n.source)} of code, and we never measured one"),
-        (small and documents < FEW, f"there {'is' if documents == 1 else 'are'} {f'only {documents}' if documents else 'no'} document{'s' * (documents != 1)} here"),
-        (n.tokens < SMALL and not unread and not n.cut, f"all the text together is only about {rough(n.tokens)} tokens, and in our tests one question took about {SMALL:,} even with a map"),
+        (not documents, "there are no documents here"),
+        (small and 0 < documents < FEW, f"there {'is' if documents == 1 else 'are'} only {documents} document{'s' * (documents != 1)} here"),
+        (documents and stuck >= NEARLY * documents, closed),
+        (documents and n.photos >= NEARLY * documents, f"{n.photos:,} of {documents:,} documents are photos or other pictures, and Claude would have to look at each of them first"),
+        (n.tokens < SMALL and not (unread or n.part or n.cut), f"all the text together is only about {rough(n.tokens)} tokens, and in our tests one question took about {SMALL:,} even with a map"),
     ) if so]
     maybe = [why for so, why in (
-        (clear, "most names seem to say what the file is"),
+        (clear, "few names look empty to this script, which knows only English and some German words"),
         (listed, f"{shown(n.guide)} already links to {'all' if n.links == n.files else 'most'} of the files"),
-        (unread and n.look >= n.closed, f"{n.look:,} of {documents:,} documents are scans, photos or older Office files, and Claude would have to look at each of them first"),
-        (unread and n.look < n.closed, f"{n.closed:,} of {documents:,} documents can't be read here yet, because they are only online or pdftotext is missing"),
+        (data, "most files are tables or other data, and we measured letters, contracts and notes"),
+        (unread, closed),
         (small, f"there are only {documents} documents, fewer than in our tests"),
-        (large, f"there are {'more than ' * n.cut}{documents:,} documents, and we never tried a map with so many, so start with one part of the folder"),
+        (large, f"there are {documents:,} documents, and we never tried a map with so many, so start with one part of the folder"),
+        (n.cut, "finding them took too long, so not all files were counted"),
     ) if so]
     good = [f"{n.messy:,} of {n.files:,} files have a name that says nothing, look like a version of another one, or are a copy", f"there are {documents:,} documents, and the folders we measured had about 200",
-              f"reading all of them once would take about {rough(n.tokens)} tokens"]
-    unknown = [what for so, what in ((small, "small folders"), (large, "folders of thousands of files"), (clear, "tidy folders"), (unread, "folders where most files can't be read as text")) if so]
-    if no or clear and (listed or small or unread):
+            "some files are too long to count all their text" if n.part else f"reading all of them once would take about {rough(n.tokens)} tokens"]
+    unknown = [what for so, what in ((small, "small folders"), (large, "folders of thousands of files"), (clear, "tidy folders"), (data, "folders of data"), (unread, "folders where most files can't be read as text")) if so]
+    if no or clear and (listed or data or small and not n.part):  # long texts are worth a map even if they are few
         return "Probably not worth it", no or maybe, ["code projects"] if n.code else unknown
     if maybe:
-        return "Could be worth it", ["for it, " + x for x in good[2 * clear:][:1] if not clear or n.tokens >= SMALL] + ["against it, " + x for x in maybe], unknown
+        return "Could be worth it", ["for it, " + x for x in good[2 * clear:][:1] if not clear or n.part or n.tokens >= SMALL] + ["against it, " + x for x in maybe], unknown
     return "Likely worth it", good, unknown
 
 
@@ -2645,7 +2660,7 @@ def cmd_worth(a):
     f = Folder(root)
     f.until = start + WALK
     f.scan()
-    able, kinds, sizes, unopened, away = shutil.which("pdftotext"), dict.fromkeys(("text", "look", "other", "online", "pdf"), 0), {}, [], 0
+    able, kinds, sizes, unopened = shutil.which("pdftotext"), dict.fromkeys(("text", *HARD, "other"), 0), {}, []
     for p, full in [*f.files.items()]:
         with contextlib.suppress(OSError):
             st = os.stat(full)
@@ -2653,8 +2668,7 @@ def cmd_worth(a):
                 del f.files[p]
                 continue
             if online(st):
-                kinds["online"] += 1
-                away += os.path.splitext(p)[1].lower() in {*PLAIN, *PACKED, *TO_LOOK_AT}
+                kinds["online" if os.path.splitext(p)[1].lower() in {*PLAIN, *PACKED, *TO_LOOK_AT} else "other"] += 1
                 continue
             sizes.setdefault(st.st_size, []).append(p)
         if p.lower().endswith(".pdf") and not able:
@@ -2667,12 +2681,13 @@ def cmd_worth(a):
         print("\n".join([*notes, "Probably not worth it: there are no files here that a map would list."]))
         return
     where, links = guide(f, start + READ)
-    order, opened, tokens, part = random.Random(0).sample(unopened, len(unopened)), 0, 0, False  # the same ones each time
+    order, seen, opened, tokens, part = random.Random(0).sample(unopened, len(unopened)), {}, 0, 0, False  # the same ones each time
     for p in order:
         full, ext, top = f.files[p], os.path.splitext(p)[1].lower(), ""
         with contextlib.suppress(NotRun):
             top = look(full, 4000, True, patience=1)[0].strip()  # what the script would list it by
-        kinds["text" if top else "look" if ext in TO_LOOK_AT else "other"] += 1
+        k = "text" if top else "old" if ext in OLD else "google" if ext in GOOGLE else "look" if ext in TO_LOOK_AT else "other"
+        seen[k] = seen.get(k, 0) + 1
         if top:
             all_, _, cut_ = look(full, MOST, ext in {".eml", ".mbox"}, patience=1)  # of an email not what is attached, because that can need a temporary file
             tokens, part = tokens + len(max(all_, top, key=len).encode()) // 4, part or cut_ or not all_  # about 4 letters to a token in English, and fewer in most other alphabets
@@ -2680,8 +2695,8 @@ def cmd_worth(a):
         if time.monotonic() > start + READ:
             break
     share = len(unopened) / max(opened, 1)
-    for k in ("text", "look", "other"):
-        kinds[k] = round(kinds[k] * share)
+    for k, v in seen.items():
+        kinds[k] += round(v * share)
     twins, copies, compared = set(), set(), True
     for size, p in sorted((size, p) for size, ps in sizes.items() if size and len(ps) > 1 for p in ps):
         if time.monotonic() > start + COMPARE:
@@ -2695,17 +2710,18 @@ def cmd_worth(a):
     alike = versions(p for p in f.files if not vague(p))
     code = [p for p in f.files if os.path.splitext(p)[1].lower() in SOURCE]
     project = 2 * len(code) > len(f.files) or 10 * len(code) >= len(f.files) and any(PROJECT.fullmatch(x) for x in os.listdir(root))  # a script or two among documents make no project
-    n = types.SimpleNamespace(files=len(f.files), text=kinds["text"], look=kinds["look"], closed=away + kinds["pdf"], tokens=round(tokens * share), messy=len({*void, *alike, *copies}),
-                              guide=where, links=links, code=project, source=len(code), cut=f.cut)
+    messy, ends = {*void, *alike, *copies}, [os.path.splitext(p)[1].lower() for p in f.files]
+    n = types.SimpleNamespace(files=len(f.files), kinds=kinds, tokens=round(tokens * share), part=part, messy=len(messy), guide=where, links=links, code=project, source=len(code), cut=f.cut,
+                              photos=sum(x in TO_LOOK_AT - OLD.keys() - {".pdf"} for x in ends), data=sum(x in DATA for x in ends))
     answer, reasons, unknown = verdict(n)
     about = "about " * (share > 1)
 
     def such(paths):
         return f"{len(paths):,}" + (", such as " + ", ".join([*dict.fromkeys(shown(name(p)) for p in paths)][:3]) if paths else "")
     print(f"Files a map would list: {'at least ' * f.cut}{n.files:,}")
-    for k, said in (("text", "with text"), ("look", "without text to read (scans, photos, older Office files)"), ("other", "other, or not readable"), ("online", "only online, not opened"), ("pdf", "PDFs, not opened")):
+    for k, said in {"text": "with text", **HARD, "other": "other, or not readable"}.items():
         if kinds[k] or k == "text":
-            print(f"  {said}: {about * (k in {'text', 'look', 'other'})}{kinds[k]:,}")
+            print(f"  {said}: {about * (k in seen)}{kinds[k]:,}")
     print(f"Text: {'at least' if part or f.cut else 'about'} {rough(n.tokens)} tokens to read all of it once")
     print("Names that say nothing: " + such(void))
     print("Names that look like versions of one thing: " + such(alike))
@@ -2718,10 +2734,12 @@ def cmd_worth(a):
         notes.append(f"Opened only {opened:,} of the {len(unopened):,} files, to be quick, so how many have text, and how much, is an estimate.")
     print("\n".join(notes + (no_pdf(f.files) if kinds["pdf"] else [])), end="\n" * bool(notes or kinds["pdf"]))
     if unknown:
+        if "tidy folders" in unknown and (rest := [shown(name(p)) for p in f.files if p not in messy]):
+            print("Only English and some German words were tried. See for yourself whether names like these say what the file is: " + ", ".join(random.Random(0).sample(rest, min(3, len(rest)))))
         print(f"Not measured: {', '.join(unknown)}. There the answer is a guess.")
     if not answer.startswith("Probably"):
-        print("In our tests, on two invented folders of about 200 badly named files, a question took 37% to 51% fewer tokens with an up-to-date map. Making the map cost $0.44. "
-              "With the larger model that and one update were earned back after 14 to 26 questions, with the smaller one only after hundreds. This folder can differ.")
+        print("In our tests, on two invented folders of about 200 badly named files, a question took 37% to 51% fewer tokens with an up-to-date map. Making the map cost $0.44, and each update $0.32 to $0.42. More files or pictures cost more. "
+              "With the larger model the map and one update were earned back after 14 to 26 questions, with the smaller one only after hundreds. This folder can differ.")
     print(f"{answer}: {'; '.join(reasons[:3])}.")
 
 

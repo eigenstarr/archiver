@@ -431,7 +431,7 @@ class Worth(Case):
         self.assertRegex(last, r"^Likely worth it: .+; .+")
         self.assertRegex(out, r"Files a map would list: 100\b")
         self.assertRegex(out, r"Text: about 2\d,000 tokens")
-        for want in ("37% to 51%", "$0.44", "14 to 26 questions", "invented folders", "can differ"):
+        for want in ("37% to 51%", "$0.44", "$0.32", "$0.42", "More files or pictures cost more", "14 to 26 questions", "invented folders", "can differ"):
             self.assertIn(want, out)
 
     def test_a_few_well_named_files_are_not(self):
@@ -465,12 +465,12 @@ class Worth(Case):
         self.assertRegex(self.ask()[1], "^Likely")
 
     def test_scans_have_to_be_looked_at_first(self):
-        for i in range(100):
+        self.messy(30, self.TEXT * 3)
+        for i in range(70):
             self.put(f"IMG_{i:04}.jpg", f"\0scan {i}")
-        self.put("offer_final.txt", self.TEXT)
         out, last = self.ask()
-        self.assertRegex(last, "^Could be worth it: .*Claude would have to look at")
-        self.assertRegex(out, r"\(scans, photos, older Office files\): 100\b")
+        self.assertRegex(last, "^Could be worth it: .*70 of 100 documents .*70 scans or photos, which Claude would have to look at first")
+        self.assertRegex(out, r"scans or photos, which Claude would have to look at first: 70\b")
 
     def test_a_list_with_links_already_says_what_is_where(self):
         names = self.tidy()
@@ -488,6 +488,47 @@ class Worth(Case):
         self.messy()
         self.put("Readme.md", "\n".join(f"[x]({urllib.parse.quote(p)})" for p in self.snapshot()))
         self.assertRegex(self.ask()[1], "^Could be worth it: ")
+
+    def test_so_do_links_of_the_kind_that_note_programs_make(self):
+        self.messy()
+        names = [pathlib.PurePosixPath(p).with_suffix("") for p in self.snapshot()]
+        self.put("index.md", "\n".join(f"- [[{(p, p.name, f'{p.name}|Note', f'{p.name}#Top')[i % 4]}]]" for i, p in enumerate(names)))
+        out, last = self.ask()
+        self.assertRegex(last, '^Could be worth it: .*"index.md" already links to')
+        self.assertIn('"index.md" links to 100 of the files', out)
+
+    def test_folders_unlike_those_we_measured_are_not_likely(self):
+        clients, papers = [f"Client {i}" for i in range(25)], ("Tax return", "VAT return", "Payroll", "Accounts")
+        doc = self.TEXT
+        for want, why, files in (
+            ("Could", "few names look empty", {f"{c}/{p} ({y}).txt": doc for c in clients[:8] for p in papers for y in range(2018, 2022)}),  # a year is no number of a copy
+            ("Could", "few names look empty", {**{f"{c}/{p}.txt": doc for c in clients for p in papers}, "Client 7/VAT return revised.txt": doc}),  # one of them is, not all 25
+            ("Probably not", "tables or other data", {f"export ({i}).csv": "1,2,3\n" * 100 for i in range(100)}),
+            ("Could", "tables or other data", {f"{i:05}.json": '{"a": 1, "b": 22}' * 40 for i in range(100)}),
+            ("Probably not", "100 of 108 documents are photos", {**{f"DSC_{i:04}.jpg": "\0" for i in range(100)}, **{f"Contract {i}.txt": doc for i in range(8)}}),
+            ("Probably not", "100 older Office or Outlook files, which have to be saved in a newer format first", {f"Letter to customer {i}.doc": "\0" for i in range(100)}),
+            ("Probably not", "100 links to documents at Google", {f"Plan {i}.gdoc": "{}" for i in range(100)}),
+            ("Could", "few names look empty", {f"message_{i:05}.eml": f"Subject: a\nFrom: b@example.com\n\n{doc}" for i in range(100)}),
+        ):
+            with self.subTest(next(iter(files))), tempfile.TemporaryDirectory(dir=self.root) as d:
+                for i, (n, text) in enumerate(files.items()):
+                    self.put(f"{pathlib.Path(d).name}/{n}", f"{text}{i}")
+                self.assertRegex(self.ask(d)[1], f"^{want}[^:]*: .*{why}")
+
+    def test_files_too_long_to_count_are_not_taken_for_almost_empty(self):
+        for i in range(35):
+            self.put(f"Report of the harbour board {1980 + i}.txt", str(i))
+        out, last = self.inside(look=lambda path, size, brief=False, patience=None: ("Report", [], not brief))
+        self.assertRegex(last, "^Could be worth it: .*too long to count")
+        self.assertIn("Text: at least ", out)
+
+    def test_names_that_look_clear_are_shown_because_we_know_few_languages(self):
+        for i in range(100):
+            self.put(f"escaneo_{i:04}.txt", f"{i}\n{self.TEXT}")
+        out = self.ask()[0]
+        self.assertRegex(out, r"(?m)^Only English and some German words were tried.*: (\"escaneo_\d+.txt\"(, |$)){3}")
+        self.messy(100)
+        self.assertNotIn("were tried", self.ask()[0])
 
     def test_a_folder_of_a_size_that_nobody_measured_could_be(self):
         self.messy(40, self.TEXT * 2)
@@ -581,7 +622,7 @@ class Worth(Case):
             self.put(f"scan{i}.pdf", f"%PDF {i}")
         out, last = self.ask(PATH="")
         self.assertIn("pdftotext is not installed", out)
-        self.assertRegex(last, "^Could be worth it: .*can't be read here yet")
+        self.assertRegex(last, "^Could be worth it: .*100 PDFs, which can't be read without pdftotext")
         self.assertNotIn("look at", last)
 
     def test_a_folder_that_takes_too_long_is_counted_in_part(self):
@@ -592,7 +633,8 @@ class Worth(Case):
         out, last = self.inside(WALK=-1)
         self.assertIn("Stopped looking after", out)
         self.assertRegex(out, r"Files a map would list: at least [1-9]\b")
-        self.assertRegex(last, "^Could be worth it: .*more than")  # and not "only 1 document"
+        self.assertRegex(last, "^Could be worth it: .*not all files were counted")
+        self.assertNotRegex(last, "only 1 |so many")
         out, last = self.inside(COMPARE=-1)
         self.assertIn("Exact copies of another file: not all compared", out)
 
