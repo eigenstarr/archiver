@@ -2573,7 +2573,7 @@ TESTED = 80  # documents: with fewer, a folder is well under half of what we mea
 MANY = 2000  # documents: ten times what we measured
 SMALL = 10_000  # tokens: what a question took with an up-to-date map (10,069 and 10,893). Reading a folder with less text whole costs no more
 NEARLY = 0.9  # of the documents are pictures, or can't be opened: hardly anything is left that a map could say without a lot of work. A judgement too
-MESSY = 0.1  # of the files have a name that says nothing, look like a version or are a copy. In both of our folders it was more
+MESSY = 0.1  # of the papers, so not of photos and clips, which a camera names, have a name that says nothing, look like a version or are a copy. In both of our folders it was more
 WALK, READ, COMPARE = 4, 7, 9  # seconds after the start at which we stop looking for files, opening them and comparing them
 MOST = 200_000  # characters of one file that count. No agent reads more of it for a question
 SOURCE = set(".py .js .mjs .cjs .ts .tsx .jsx .vue .svelte .java .kt .scala .c .h .cc .cpp .hpp .m .mm .cs .go .rs .rb .php .swift .dart .lua .pl .r .ex .exs .hs .sh .css .scss".split())
@@ -2590,22 +2590,31 @@ HARD = {"look": "scans or photos, which Claude would have to look at first", "ol
 def vague(path):
     """Whether a name says nothing, such as scan_0091 or Document (3). A date says something."""
     s = stem(path).lower()
-    return not re.fullmatch(r"(?:19|20)\d\d(?:[-_. ]?\d\d){0,2}", s) and all(w in VAGUE or len(w) == 1 and w.isascii() for w in re.findall(r"[^\W\d_]+", s))
+    return not re.fullmatch(r"(?:19|20)\d\d(?:[-_. ]?\d\d){0,2}|\d\d?([-_. ])\d\d?\1(?:19|20)?\d\d", s) and all(w in VAGUE or len(w) == 1 and w.isascii() for w in re.findall(r"[^\W\d_]+", s))
 
 
 def versions(paths):
     """The files that look like versions of one thing by their names alone: contract_final, contract_v2, contract final (1).
-    Nine or more are a series, such as a paper that every client has, and one that is marked "revised" doesn't make the others versions."""
-    groups = {}
+    One without such a mark is one only if a marked one lies beside it: every client can have a contract. Nine or more are a series."""
+    groups, found = {}, []
     for p in paths:
         s = re.sub(r"[_.\s-]+", " ", stem(p)).lower().strip()
         groups.setdefault(" ".join(SPARE.sub(" ", s).split()), []).append((s, p))
-    return [p for k, rows in groups.items() if k and len(rows) < 9 and len({s for s, _ in rows}) > 1 and any(SPARE.search(s) for s, _ in rows) for _, p in rows]
+    for k, rows in groups.items():
+        if k and len(rows) < 9 and len({s for s, _ in rows}) > 1:
+            beside = {parent(p) for s, p in rows if SPARE.search(s)}
+            found += [p for s, p in rows if SPARE.search(s) or parent(p) in beside]
+    return found
 
 
 def guide(f, until):
     """The page that links to the most of these files, and to how many: ("README.md", 40)."""
-    here, best = {plainly(p) for p in f.files}, ("", 0)
+    here, best, ends = {plainly(p) for p in f.files}, ("", 0), {}
+    for p in sorted(here):  # [[Lease]] and [[Flat 1/Lease]], as Obsidian writes them: the end of a path, with or without that of the name
+        for s in {p.lower(), os.path.splitext(p)[0].lower()}:
+            while s:
+                ends.setdefault(s, p)
+                s = s.partition("/")[2]
     for p in [*(d + INDEX for d in f.dirs), "AGENTS.md", "CLAUDE.md", *(p for p in f.files if GUIDE.fullmatch(name(p)))]:
         full = f.root / p
         if time.monotonic() > until:
@@ -2619,8 +2628,8 @@ def guide(f, until):
             links = [m[1].strip("<>") for m in LINK.finditer(page)] + [html.unescape(x) for x in re.findall(r"""(?i)\bhref\s*=\s*["']([^"']+)""", page)]
             paths = (urllib.parse.unquote(re.split("[?#]", x)[0], errors="surrogateescape") for x in links)
             found = here & {plainly(posixpath.normpath(x.lstrip("/") if x.startswith("/") else parent(p) + x)) for x in paths if x}
-            if wiki := {plainly(name(x.strip())).lower() for x in re.findall(r"\[\[([^\]|#\n]+)", page)}:  # [[Lease]], as Obsidian writes it: the name of a file, with or without its ending
-                found |= {x for x in here if {name(x).lower(), stem(x).lower()} & wiki}
+            wiki = {plainly(x.strip()).lower() for x in re.findall(r"\[\[([^\]|#\\\n]+)", page)}
+            found |= {ends.get(parent(p).lower() + x) or ends.get(x) for x in wiki} - {None}  # one file for each, first one beside the page
             best = max(best, (p, len(found)), key=lambda x: x[1])
     return best
 
@@ -2629,7 +2638,7 @@ def verdict(n):
     """The whole rule: the answer, the reasons that decided, and what about this folder was never measured."""
     hard = {k: n.kinds[k] for k in HARD if n.kinds[k]}
     documents = n.kinds["text"] + sum(hard.values())
-    clear, listed, unread, data = n.messy < MESSY * n.files, 2 * n.links >= n.files, 2 * sum(hard.values()) >= documents, 2 * n.data >= n.files
+    clear, listed, unread, data = n.messy < MESSY * n.papers or not n.papers, 2 * n.links >= n.files, 2 * sum(hard.values()) >= documents, 2 * n.data >= n.files
     small, large = documents < TESTED and not n.cut, documents > MANY
     stuck = n.kinds["old"] + n.kinds["google"]
     closed = f"{sum(hard.values()):,} of {documents:,} documents hold no text that can be read here: {' and '.join(f'{v:,} {HARD[k]}' for k, v in hard.items())}"
@@ -2642,7 +2651,7 @@ def verdict(n):
         (n.tokens < SMALL and not (unread or n.part or n.cut), f"all the text together is only about {rough(n.tokens)} tokens, and in our tests one question took about {SMALL:,} even with a map"),
     ) if so]
     maybe = [why for so, why in (
-        (clear, "few names look empty to this script, which knows only English and some German words"),
+        (clear, "few papers have a name that looks empty to this script, which knows only English and some German words"),
         (listed, f"{shown(n.guide)} already links to {'all' if n.links == n.files else 'most'} of the files"),
         (data, "most files are tables or other data, and we measured letters, contracts and notes"),
         (unread, closed),
@@ -2650,10 +2659,10 @@ def verdict(n):
         (large, f"there are {documents:,} documents, and we never tried a map with so many, so start with one part of the folder"),
         (n.cut, "finding them took too long, so not all files were counted"),
     ) if so]
-    good = [f"{n.messy:,} of {n.files:,} files have a name that says nothing, look like a version of another one, or are a copy", f"there are {documents:,} documents, and the folders we measured had about 200",
+    good = [f"{n.messy:,} of {n.papers:,} papers have a name that says nothing, look like a version of another one, or are a copy", f"there are {documents:,} documents, and the folders we measured had about 200",
             "some files are too long to count all their text" if n.part else f"reading all of them once would take about {rough(n.tokens)} tokens"]
     unknown = [what for so, what in ((small, "small folders"), (large, "folders of thousands of files"), (clear, "tidy folders"), (data, "folders of data"), (unread, "folders where most files can't be read as text")) if so]
-    if no or clear and (listed or data or small and not n.part):  # long texts are worth a map even if they are few
+    if no or clear and (listed or data):  # clear names alone are no reason, because we know few languages
         return "Probably not worth it", no or maybe, ["code projects"] if n.code else unknown
     if maybe:
         return "Could be worth it", ["for it, " + x for x in good[2 * clear:][:1] if not clear or n.part or n.tokens >= SMALL] + ["against it, " + x for x in maybe], unknown
@@ -2728,12 +2737,13 @@ def cmd_worth(a):
             h = digest(f.files[p], os.stat(f.files[p]))
             if not h.startswith("~"):  # this one proves nothing
                 (copies if h in twins else twins).add(p if h in twins else h)
-    void = [p for p in f.files if vague(p)]
-    alike = versions(p for p in f.files if not vague(p))
+    papers = [p for p in f.files if os.path.splitext(p)[1].lower() in {*PLAIN, *PACKED, *OLD, *GOOGLE}]
+    void = [p for p in papers if vague(p)]
+    alike = versions(p for p in papers if not vague(p))
     code = [p for p in f.files if os.path.splitext(p)[1].lower() in SOURCE]
     project = 2 * len(code) > len(f.files) or 10 * len(code) >= len(f.files) and any(PROJECT.fullmatch(x) for x in os.listdir(root))  # a script or two among documents make no project
-    messy, ends = {*void, *alike, *copies}, [os.path.splitext(p)[1].lower() for p in f.files]
-    n = types.SimpleNamespace(files=len(f.files), kinds=kinds, tokens=round(tokens * share), part=part, messy=len(messy), guide=where, links=links, code=project, source=len(code), cut=f.cut,
+    messy, ends = {*void, *alike, *copies} & {*papers}, [os.path.splitext(p)[1].lower() for p in f.files]
+    n = types.SimpleNamespace(files=len(f.files), kinds=kinds, tokens=round(tokens * share), part=part, messy=len(messy), papers=len(papers), guide=where, links=links, code=project, source=len(code), cut=f.cut,
                               photos=sum(x in TO_LOOK_AT - OLD.keys() - {".pdf"} for x in ends), data=sum(x in DATA for x in ends))
     answer, reasons, unknown = verdict(n)
     about = "about " * (share > 1)
@@ -2745,8 +2755,8 @@ def cmd_worth(a):
         if kinds[k] or k == "text":
             print(f"  {said}: {about * (k in seen)}{kinds[k]:,}")
     print(f"Text: {'at least' if part or f.cut else 'about'} {rough(n.tokens)} tokens to read all of it once")
-    print("Names that say nothing: " + such(void))
-    print("Names that look like versions of one thing: " + such(alike))
+    print("Papers with a name that says nothing: " + such(void))
+    print("Papers that look like versions of one thing: " + such(alike))
     print("Exact copies of another file: " + (f"{len(copies):,}" if compared else f"not all compared, {len(copies):,} found"))
     print("A page that says what is where: " + (f"{shown(where)} links to {links:,} of the files" if links else "none found"))
     print("Code project: " + ("yes" if project else "no"))
@@ -2756,7 +2766,7 @@ def cmd_worth(a):
         notes.append(f"Opened only {opened:,} of the {len(unopened):,} files, to be quick, so how many have text, and how much, is an estimate.")
     print("\n".join(notes + (no_pdf(f.files) if kinds["pdf"] else [])), end="\n" * bool(notes or kinds["pdf"]))
     if unknown:
-        if "tidy folders" in unknown and (rest := [shown(name(p)) for p in f.files if p not in messy]):
+        if "tidy folders" in unknown and (rest := [shown(name(p)) for p in papers if p not in messy]):
             print("Only English and some German words were tried. See for yourself whether names like these say what the file is: " + ", ".join(random.Random(0).sample(rest, min(3, len(rest)))))
         print(f"Not measured: {', '.join(unknown)}. There the answer is a guess.")
     if not answer.startswith("Probably"):

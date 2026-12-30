@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Ask "Is Archiver worth it for this folder?" before you set anything up, and Claude says yes, maybe or no, with the reasons. For that, `folders worth` counts the files, how much text they hold, and how many names say nothing, look like versions or belong to copies. It says so when a folder is mapped already, is a code project, or is unlike what we measured. It uses no AI, writes nothing, doesn't open files that are only online, and takes about 10 seconds at most: of a large folder it opens only a part, and says so. The answer is a guess from what we measured on two invented folders.
+- Ask "Is Archiver worth it for this folder?" before you set anything up, and Claude says yes, maybe or no, with the reasons. For that, `folders worth` counts the files, their text, and names that say nothing or look like versions. It uses no AI, writes nothing, and opens only a part of a large folder, so that it takes about 10 seconds at most. The answer is a guess from our tests on two invented folders, and it says where a folder is unlike them.
 
 ## 0.6.0 - 2026-12-30
 
