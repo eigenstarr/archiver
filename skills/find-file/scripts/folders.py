@@ -1271,9 +1271,8 @@ def same_words(a, b):
 
 
 def row(path, title, note):
-    """A description as `describe` takes it: a line to pipe, or the whole command if a | in it would be taken for the end of a part."""
-    parts = [bare(x) for x in (path, title, note) if x]
-    return f"folders describe -- {' '.join(map(quoted, parts))}" if "|" in path + title or path != path.strip() else " | ".join(parts)
+    """The command that describes a file like this. Not a line to pipe: pasted into a shell, that would run what stands after each |."""
+    return " ".join(["folders describe --", *(quoted(x) for x in (bare(path), own_title(title), own_title(note)) if x)])
 
 
 def shown(path):

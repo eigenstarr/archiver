@@ -862,6 +862,16 @@ class NeedsYou(Case):
         self.run_tool("describe", stdin="a.txt | A | (unconfirmed, page is cut)\nb.txt | B | unconfirmed\nc.txt | C (Unconfirmed: blurred)")
         self.assertEqual(self.listed()[1], ['  "c.txt"', '  "a.txt"'])
 
+    def test_a_persons_words_that_a_file_contradicts_stay_on_the_list(self):
+        """The daily run puts them back like this. Taken over as they were, the mark of a changed file would go and nobody would hear of it."""
+        self.files("a.txt")
+        (self.root / "index.md").write_text(self.index().replace("[text of a.txt](a.txt)", "[Lease](a.txt) - in force"), "utf-8")
+        self.run_tool("update"), self.put("a.txt", "ended"), self.run_tool("describe", "a.txt", "Lease", "ended"), self.run_tool("describe", "a.txt", "Lease", "in force (unconfirmed)")
+        self.assertEqual(self.listed()[1], ['  "a.txt"'])
+        (self.root / "index.md").write_text(self.index().replace(" (unconfirmed)", ""), "utf-8")
+        self.assertNotIn("Needs you", self.run_tool("update"))
+        self.assertIn("person's words", self.run_tool("describe", "a.txt", "Mine"))
+
     @posix
     def test_two_that_look_alike_are_pointed_out(self):
         self.files("s/a b.txt", "s/a\u202fb.txt", "c.txt"), self.run_tool("describe", "c.txt", "C", "(unconfirmed)")
@@ -2415,7 +2425,7 @@ class PeoplesWords(Case):
         f = self.root / "index.md"
         f.write_text(self.index().replace("[one](a.txt)", "[My words](a.txt) - ask Bob").replace("(s/) - 1 file", "(s/) - My papers"), "utf-8")
         out = self.run_tool("describe", stdin="a.txt | Lease | in force\ns | Letters")
-        self.assertIn("  a.txt | My words | ask Bob\n  s/ | My papers\n", out)
+        self.assertIn('  folders describe -- "a.txt" "My words" "ask Bob"\n  folders describe -- "s/" "My papers"\n', out)
         self.assertNotIn("person", self.run_tool("describe", "a.txt", "Old lease"))
 
     def write(self, lines):
@@ -2425,22 +2435,20 @@ class PeoplesWords(Case):
         self.run_tool("update")
 
     def replaced(self, out):
-        """The rows under the heading, as an agent hands them back."""
+        """The rows under the heading. Each is a whole command."""
         return [x[2:] for x in out.partition("Put back what still holds:\n")[2].splitlines() if x.startswith("  ")]
 
     def back(self, rows, cwd=None):
-        """What `describe` says when it gets those rows, piped or as the command that they are."""
-        piped, typed = ([x for x in rows if x.startswith("folders ") == way] for way in (False, True))
-        out = self.run_tool("describe", stdin="\n".join(piped), cwd=cwd) if piped else ""
-        return out + "".join(self.run_tool(*shlex.split(x)[1:], cwd=cwd) for x in typed)
+        """What `describe` says when an agent runs those rows."""
+        return "".join(self.run_tool(*shlex.split(x)[1:], cwd=cwd) for x in rows)
 
     WORDS = {"a.txt": "* [Lease](a.txt) - ask Bob", "b.txt": "* [Only a title; two parts](b.txt)", "c.txt": "* [Rent; and more](c.txt) - paid; by Jo; \"late\"", "d.txt": "* [Jo's \"old\" plan $HOME `x`](d.txt) - it's | fine",
-             "e.txt": "* [This | that](e.txt) - Jo's \"note\" $(x)", "f.txt": "* [-- a | b](f.txt)", "s/": "* [Our papers](s/) - ask Jo; not Bob", "t/": "* [t](t/) - mine | yours"}
+             "e.txt": "* [This | that](e.txt) - Jo's \"note\" $(x)", "f.txt": "* [-- a | b](f.txt)", "g.txt": "* [May\t1,200](g.txt) - due\t5 May; $1,200 > `x`", "s/": "* [Our papers](s/) - ask Jo; not Bob", "t/": "* [t](t/) - mine | yours"}
 
     def test_words_put_back_are_theirs_again(self):
         for d in ("s", "t"):
             self.put(f"{d}/a.txt", "not this one")
-        for n in "abcdef":
+        for n in "abcdefg":
             self.put(f"{n}.txt", f"text {n}")
         self.run_tool("init"), self.write(self.WORDS)
         page = self.index()
@@ -2460,7 +2468,22 @@ class PeoplesWords(Case):
             self.assertNotIn("person", self.run_tool("describe", stdin=f"a.txt | {a}\ns | {s}\nb.txt | Lease | ask Bob"))
         self.assertNotIn("person", self.run_tool("describe", stdin="a.txt | X\ns | X\nb.txt | X"))
         self.run_tool("describe", stdin="a.txt | Lease | ask Bob\ns | My papers")
-        self.assertEqual(self.replaced(self.run_tool("describe", stdin="a.txt | X\ns | X\nb.txt | X")), ["a.txt | Lease | ask Bob", "s/ | My papers"])
+        self.assertEqual(self.replaced(self.run_tool("describe", stdin="a.txt | X\ns | X\nb.txt | X")), ['folders describe -- "a.txt" "Lease" "ask Bob"', 'folders describe -- "s/" "My papers"'])
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "needs a shell")
+    def test_a_row_that_is_pasted_runs_nothing(self):
+        """An agent may paste it into a shell as it stands. There `|` starts a command, whatever follows it."""
+        words = ["touch RAN", "$(touch RAN)", "`touch RAN`", "x; touch RAN", "x & touch RAN", "x > RAN", "x \\", "it's; touch RAN", '"; touch RAN; "', "<(touch RAN)", "!!"]
+        for i in range(len(words)):
+            self.put(f"{i}.txt", f"text {i}")
+        self.run_tool("init"), self.write({f"{i}.txt": f"* [{w}]({i}.txt) - {w}" for i, w in enumerate(words)})
+        rows = self.replaced(self.run_tool("describe", stdin="".join(f"{i}.txt | Mine\n" for i in range(len(words)))))
+        self.assertEqual(len(rows), len(words))
+        for sh in filter(shutil.which, ("sh", "bash", "zsh")):
+            for i, one in enumerate(rows):
+                out = subprocess.run([sh, "-c", f"folders() {{ printf '%s\\n' \"$@\"; }}\n{one}"], cwd=self.root, capture_output=True, text=True)
+                self.assertEqual(out.stdout.splitlines(), ["describe", "--", f"{i}.txt", words[i], words[i]], (sh, one))
+        self.assertFalse((self.root / "RAN").exists())
 
     def test_only_spaces_and_signs_that_nobody_sees_may_differ(self):
         self.put("a.txt", "one"), self.run_tool("init"), self.write({"a.txt": "* [Lease\u202f2025](a.txt) - ask\u200b Bob"})
@@ -2486,7 +2509,7 @@ class PeoplesWords(Case):
         self.run_tool("describe", stdin="a.txt | Mine\ns | Mine")
         self.move("a.txt", "b.txt"), self.move("s/c.txt", "t/c.txt"), (self.root / "s/index.md").unlink(), (self.root / "s").rmdir(), self.run_tool("update")
         self.run_tool("describe", stdin="b.txt | Lease | ask Bob\nt | My papers")
-        self.assertEqual(self.replaced(self.run_tool("describe", stdin="b.txt | X\nt | X")), ["b.txt | Lease | ask Bob", "t/ | My papers"])
+        self.assertEqual(self.replaced(self.run_tool("describe", stdin="b.txt | X\nt | X")), ['folders describe -- "b.txt" "Lease" "ask Bob"', 'folders describe -- "t/" "My papers"'])
 
     def test_the_records_work_without_the_replaced_words_and_with_odd_ones(self):
         self.put("a.txt", "one"), self.run_tool("init"), self.write({"a.txt": "* [Lease](a.txt) - ask Bob"}), self.run_tool("describe", "a.txt", "Mine")
