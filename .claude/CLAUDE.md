@@ -2,7 +2,7 @@
 
 This repository is public, and people look at it to decide whether to use Archiver. Keep it small.
 
-**What belongs here:** what Archiver needs to run (`.claude-plugin`, `hooks`, `scripts`, `skills`), its tests, the few pages people read (those at the top, `docs/CONVENTION.md`, `docs/RESULTS.md` and the pictures they show), the test runs in `benchmark/results/`, and `.github`, `.gitignore` and this page.
+**What belongs here:** what Archiver needs to run (`.claude-plugin`, `hooks`, `scripts`, `skills`), its tests, the few pages people read (those at the top, `docs/CONVENTION.md`, `docs/RESULTS.md` and the pictures and the video they show), the test runs in `benchmark/results/`, and `.github`, `.gitignore` and this page.
 
 **What stays out:** plans, roadmaps, design notes, reports, the rest of the benchmark (its code, sample folders, questions and keys), skill test cases, one-off scripts, pictures that no page shows. Write those in a temporary folder outside the repository. This also holds when a skill or a plugin tells you to save a plan or a design in `docs/`.
 

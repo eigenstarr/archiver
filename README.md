@@ -4,7 +4,7 @@ Ask Claude something about a folder of documents and it opens file after file to
 
 Archiver is a Claude Code plugin that puts a list in every folder: what each file is, which one is in force, which one was replaced. Claude reads the list, opens the one or two files that matter, and answers. It is free, and made for documents, not for code.
 
-<p align="center"><img src="docs/images/clip.gif" alt="Two recorded runs of the same question side by side. In the messy folder the agent takes 9 steps and 23,077 tokens, in the same folder with a map 2 steps and 10,136 tokens. Both answer 250 EUR. The average of ten questions is 20,626 tokens against 10,069." width="600"></p>
+<p align="center"><a href="docs/images/video.mp4"><img src="docs/images/video.webp" alt="A short video. Which contract_final counts? Without a list, an AI agent takes 9 steps and 23,077 tokens to answer one question about a messy folder. Archiver puts an index in every folder that says what is in force and what was replaced, and the same question takes 2 steps and 10,136 tokens, with the same right answer. In our own test on two invented folders, an up-to-date map cut the tokens per question by 51% and 37%." width="100%"></a><br><a href="docs/images/video.mp4">Watch it with sound</a> (23 seconds)</p>
 
 ## What you get
 
@@ -73,6 +73,8 @@ We asked fresh Claude Code sessions ten questions about each of two invented fol
 - **Less to read.** With an up-to-date map, the larger model used 51% fewer tokens (the units AI use is counted in) per question in the company folder and 37% fewer in the family folder. It was right as often as before, 59 of 60 times.
 - **It pays off with the larger model.** The map and one update had paid for themselves after 14 to 26 questions. With the smaller model that takes hundreds.
 - **A mistake in the map spreads.** Claude once described a new date as not agreed, though it was, and four of the six answers given with that map were wrong. Check the lines that matter to you, and correct them in the file.
+
+<p align="center"><img src="docs/images/clip.gif" alt="Two recorded runs of the same question side by side. In the messy folder the agent takes 9 steps and 23,077 tokens, in the same folder with a map 2 steps and 10,136 tokens. Both answer 250 EUR. The average of ten questions is 20,626 tokens against 10,069." width="600"></p>
 
 We made the folders and the questions ourselves, so your numbers will differ. The [results page](docs/RESULTS.md) has every number, a comparison with another tool, and what else went badly. Every run behind the numbers above is [in the repository](benchmark/results/two-folders).
 
